@@ -1,0 +1,82 @@
+import AppKit
+import Columns
+
+// Read only. SkyLight is private, so refuse to guess a Space if any symbol is missing.
+typealias Connection = @convention(c) () -> Int32
+typealias Screens = @convention(c) (Int32) -> Unmanaged<CFArray>?
+typealias Membership = @convention(c) (Int32, Int32, CFArray) -> Unmanaged<CFArray>?
+guard let lib = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY),
+      let connection = dlsym(lib, "SLSMainConnectionID"),
+      let screens = dlsym(lib, "SLSCopyManagedDisplaySpaces"),
+      let membership = dlsym(lib, "SLSCopySpacesForWindows")
+else { print("SkyLight unavailable"); exit(1) }
+let cid = unsafeBitCast(connection, to: Connection.self)()
+let readDisplays = unsafeBitCast(screens, to: Screens.self)
+let lookup = unsafeBitCast(membership, to: Membership.self)
+if CommandLine.arguments.dropFirst().first == "--config" { Configuration.cli(Array(CommandLine.arguments.dropFirst(2))) }
+var strips: [UInt64: Strip] = [:]
+
+@MainActor enum Inspector { static func preview() {
+    guard let desktop = Desktop.current() else { print("Se requiere un monitor y un escritorio normal."); return }
+    let space = desktop.id
+    let gaps = (try? Configuration.load().gaps) ?? Gaps()
+    Window.gaps = gaps
+    var names: [UInt32: String] = [:]
+    var sizes: [UInt32: CGSize] = [:]
+    var ids: [UInt32] = []
+    if AXIsProcessTrusted() {
+        for window in Window.scan(desktop) {
+            names[window.id] = window.app.localizedName
+            sizes[window.id] = window.minimum
+            ids.append(window.id)
+        }
+    } else {
+        print("Estimación sin Accesibilidad · faltan datos sobre diálogos y paneles")
+        let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0)
+            as? [[String: Any]] ?? []
+        for row in rows {
+            guard row["kCGWindowLayer"] as? Int == 0, let id = row["kCGWindowNumber"] as? UInt32,
+                  let pid = row["kCGWindowOwnerPID"] as? Int32,
+                  let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy == .regular,
+                  let bounds = row["kCGWindowBounds"] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: bounds), frame.intersects(desktop.area),
+                  desktop.contains(id) else { continue }
+            let facts = WindowFacts(app.bundleIdentifier ?? "")
+            let min = AppSizeConstraints.minimum(facts.bundle)
+            guard WindowRules.classify(facts).mode == .deferred,
+                  frame.width >= min.width, frame.height >= min.height else { continue }
+            names[id] = app.localizedName
+            sizes[id] = min
+            ids.append(id)
+        }
+    }
+    strips[space, default: Strip()].update(windows: ids, focused: ids.first)
+    print("Space \(space) · solo lectura · \(ids.count) ventanas")
+    guard var strip = strips[space], let first = ids.first else { return }
+    let frames = strip.scroll(in: gaps.container(desktop.area), minimums: sizes, focus: first, gap: gaps.spacing)
+    strips[space] = strip
+    for id in strip.order {
+        print(names[id] ?? "?", id, frames[id].map { String(describing: $0) } ?? "fuera de vista")
+    }
+}
+}
+if Bundle.main.bundleIdentifier == nil { Inspector.preview() }
+if CommandLine.arguments.contains("--watch") {
+    let observer = NSWorkspace.shared.notificationCenter.addObserver(
+        forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+    ) { _ in Task { @MainActor in Inspector.preview() } }
+    withExtendedLifetime(observer) { RunLoop.main.run() }
+}
+if CommandLine.arguments.contains("--manage") || Bundle.main.bundleIdentifier == "local.nativecolumns.manager" {
+    let application = NSApplication.shared
+    application.setActivationPolicy(.accessory)
+    let manager = Manager()
+    if CommandLine.arguments.contains("--check-hotkeys") {
+        guard manager.registerKeys(), manager.checkFloatingKey(), manager.navigation(true), manager.navigation(false), manager.navigation(true) else { print("Atajo ocupado"); exit(2) }
+        print("\(manager.registeredCount) de \(Command.allCases.count) atajos disponibles")
+        exit(0)
+    }
+    application.delegate = manager
+    manager.start()
+    withExtendedLifetime(manager) { application.run() }
+}

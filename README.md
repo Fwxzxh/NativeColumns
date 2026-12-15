@@ -1,0 +1,118 @@
+# NativeColumns 0.14
+
+Gestor experimental para macOS con un monitor y escritorios de Mission Control. El icono de la barra muestra columnas en tiling y dos ventanas superpuestas en flotante. Abre el panel desde el icono o con ⌃⌥,.
+
+## Escritorios y márgenes
+
+En **Escritorios** elige el modo de cada Space. Se recuerda por identificador del escritorio, aunque cambie su número en Mission Control. Los escritorios nuevos empiezan en flotante. Los cambios en otros escritorios se aplican al visitarlos.
+
+Al pasar a flotante se guardan las columnas, las pilas, sus tamaños, el foco y el desplazamiento. Al volver a tiling se recuperan las ventanas que siguen abiertas en ese escritorio y se añaden las nuevas al final. Mientras se usa tiling se guarda además una copia tras 0.8 segundos de inactividad. La caché se guarda en frames.json y no vuelve a abrir aplicaciones. Las excepciones individuales se recuerdan para esa ventana.
+
+En **Márgenes** ajusta cada borde y la separación interior entre 0 y 80 pt. Los cinco valores empiezan en 12 pt y se aplican a todos los escritorios en tiling. El superior se cuenta desde el borde inferior de la barra de menús cuando está visible.
+
+## Agentes
+
+La skill [nativecolumns](Skills/nativecolumns/SKILL.md) documenta los comandos. El ejecutable devuelve JSON y notifica los cambios a la app. Los ajustes se guardan en `~/Library/Application Support/NativeColumns/configuration.json`.
+
+```sh
+ncwm="$HOME/Applications/NativeColumns.app/Contents/MacOS/NativeColumns"
+"$ncwm" --config show
+"$ncwm" --config gaps top=6
+"$ncwm" --config mode current tiling
+"$ncwm" --config mode 2 floating
+```
+
+## Uso
+
+Abre `~/Applications/NativeColumns.app` y concede Accesibilidad en Ajustes del Sistema → Privacidad y seguridad. Si macOS solicita reiniciar la app, vuelve a abrirla. Con dos o más ventanas normales en un mismo escritorio, usa los siguientes atajos.
+
+| Atajo | Acción |
+|---|---|
+| ⌃ ⌥ , | Muestra u oculta el panel de configuración |
+| ⌥ ⇧ L | Alterna tiling y flotante en el escritorio actual |
+| ⌥ ⇧ Espacio | Alterna la ventana en foco dentro de un escritorio con tiling |
+| ⌥ T | Activa o recalcula las columnas en este escritorio |
+| ⌥ ← / → | Enfoca la columna izquierda o derecha |
+| ⌥ ⇧ ← / → | Une la ventana a la columna vecina o la separa en una columna nueva |
+| ⌃ ⌥ ⇧ ← / → | Intercambia columnas completas, conservando sus filas |
+| ⌥ [ / ] | Apila en la columna de la izquierda o derecha. Si la ventana ya está apilada, la separa hacia ese lado |
+| ⌥ ↑ / ↓ | Enfoca otra fila de la columna |
+| ⌥ ⇧ ↑ / ↓ | Intercambia filas |
+| ⌥ Tab | Vuelve al foco anterior del escritorio |
+| ⌥ Inicio / Fin | Primera o última columna |
+| ⌥ , / . | Ancho anterior o siguiente entre ⅓, ½ y ⅔ |
+| ⌥ − / = | Ajusta el ancho en pasos de 5 % |
+| ⌥ ⇧ − / = | Ajusta la altura en pasos de 5 % |
+| ⌃ ⌥ R | Iguala las alturas de la columna |
+| ⌥ ⇧ F | Alterna el ancho completo dentro del escritorio |
+| ⌥ ⇧ B | Equilibra todas las columnas y filas del escritorio |
+| ⌥ ⇧ T | Desactiva el escritorio actual y recupera sus posiciones |
+| ⌃ ⌥ Q | Restaura el escritorio activo si está gestionado y sale |
+
+Los atajos de navegación y tamaño se reservan solo en un escritorio gestionado con varias ventanas elegibles. Mientras estén reservados, sustituyen los atajos para saltar o seleccionar palabras. Al restaurar el escritorio se liberan. Los atajos de organización, restauración y salida son globales.
+
+## Mover una ventana
+
+Con Ardia a la izquierda y Ghostty a la derecha, enfoca Ghostty y pulsa ⌥⇧← para colocarla debajo de Ardia. ⌥⇧↑ la mueve arriba. ⌥⇧→ la devuelve a su propia columna a la derecha. El foco acompaña a la ventana. Las pestañas internas de una aplicación no cambian.
+
+Si los mínimos de altura y los márgenes impiden apilar, ⌥⇧← y ⌥⇧→ intercambian las columnas completas. En ese caso los corchetes dejan intacta la distribución. No se salta al otro extremo ni se cambia de Space. Los atajos siguen la configuración local de OmniWM con `moveWindowStacksIntoColumn` activado y conservan la alternativa de [Niri](https://github.com/niri-wm/niri/blob/main/resources/default-config.kdl#L527-L531).
+
+## Desplazamiento horizontal
+
+Cada Space mantiene su propio desplazamiento y las columnas conservan su ancho al cambiar el foco. El área visible se desplaza lo justo para mostrar completa la columna activa. Las columnas cortadas por un borde conservan su tamaño. Todas las columnas se desplazan en la misma fila, incluidas las que entran y salen. Las que salen del área útil dejan entre 1 y 5 puntos en el margen para que macOS siga detectándolas. Al invertir la dirección se continúa desde la última posición de la animación. Una sola columna ocupa el área útil.
+
+Para probarlo, deja Ghostty a la izquierda y Ardia a la derecha. Enfoca Ardia, pulsa ⌥⇧F y regresa a Ghostty con ⌥←. La mitad izquierda de Ardia debería seguir visible a la derecha. Vuelve con ⌥→. Usa ⌥⇧F de nuevo para recuperar su proporción anterior, o ⌥⇧B para equilibrar todas las columnas.
+
+### Movimiento
+
+El selector **Desplazamiento** ofrece cuatro estilos. Nativo usa la curva predeterminada de Core Animation. Spring usa un resorte amortiguado sin rebote. Suave conserva la curva simétrica anterior. Instantáneo omite la animación. Si ya habías desactivado las animaciones se conserva esa elección. «Reducir movimiento» de macOS tiene prioridad, tanto para las columnas como para el borde.
+
+El control de velocidad va de 0.5× a 1.5×. A 1×, un recorrido de 1274 puntos tarda 250 ms en Nativo o Spring y 300 ms en Suave. Las distancias cortas reducen el tiempo y las largas lo incrementan hasta un 20 %. Al interrumpir un desplazamiento, el resorte continúa desde la posición y velocidad de la fila y limita el recorrido de frenado. La animación solo desplaza horizontalmente ventanas de tamaño constante. Los gestos del trackpad y el cambio de escritorio siguen a cargo de macOS.
+
+## Foco y permisos
+
+El panel muestra el nombre y el título de la ventana enfocada sin guardarlos en el respaldo. Para verlos, activa Accesibilidad desde el botón Ajustes. La app no necesita permisos de grabación de pantalla ni monitorización de entrada. Tras una actualización con firma local, macOS puede volver a solicitar Accesibilidad.
+
+Pulsa «Ajustes…» y arrastra el icono de NativeColumns del apartado Accesibilidad a la lista de aplicaciones. Activa el interruptor y confirma en macOS. El icono comparte la URL del paquete de la app en ejecución.
+
+«Verificar de nuevo» consulta el permiso y actualiza el foco. La hora indica la última comprobación manual, apertura del panel o cambio de permiso detectado.
+
+El borde requiere Accesibilidad y solo aparece al enfocar una ventana organizada cuando hay al menos dos ventanas del mismo mosaico en el Space. También cuentan las filas apiladas. Se oculta durante el desplazamiento y en escritorios libres. Se puede apagar o cambiar entre cinco colores y grosores de 1 a 5 puntos. Se oculta en pantalla completa, en ventanas de otras capas y en escritorios no compatibles. El panel se puede cerrar sin salir de la app. Para recuperarlo pulsa el icono de tres columnas, usa ⌃ ⌥ , o vuelve a abrir NativeColumns en Finder.
+
+## Reglas de ventanas
+
+El panel indica la clasificación de la ventana enfocada y el motivo. «Columnas» indica que la ventana es compatible. Solo se organiza al activar el escritorio. Las ventanas flotantes conservan su marco y quedan sin borde. Las ignoradas quedan fuera del diseño y del borde. En un escritorio activo se reintenta la detección de ventanas pendientes hasta tres veces.
+
+Ajustes del Sistema, Calculadora, Photo Booth, Simulador, Compartir Pantalla y Remote Desktop flotan. Se filtran capas superpuestas y ventanas secundarias. La detección de vídeo flotante por título se limita a navegadores conocidos y títulos en español e inglés. El panel ofrece una estimación parcial sin permiso de Accesibilidad.
+
+Los mínimos de 13 aplicaciones se definen en Sources/Columns/Rules/AppSizeConstraints.swift. Para las demás se usan 400 × 250 puntos. Cada columna respeta el mínimo de sus ventanas, aunque una vecina quede parcialmente visible. Si una ventana no cabe ni sola, queda flotante.
+
+Implementación propia basada en el comportamiento y las referencias de tamaño de [OmniWM](https://github.com/OmniNull/OmniWM/tree/6809f789b6cf1f2b65d12c9dcf09a26e11481f86/Sources/OmniWM/Core). Los Spaces y la pantalla completa siguen a cargo de macOS.
+
+## Recuperación
+
+Para restaurar varios escritorios, pulsa ⌥ ⇧ T en cada uno antes de salir. Las posiciones previas al primer cambio se guardan en `~/Library/Application Support/NativeColumns/frames.json` sin títulos ni contenido. Tras volver a abrir NativeColumns puedes usar ⌥ ⇧ T en un escritorio pendiente. Deben seguir abiertas las mismas ventanas en el mismo Space y proceso. Desminimiza las ventanas que quieras restaurar. Las apps pueden imponer tamaños mínimos o rechazar cambios de marco.
+
+## Rendimiento de navegación
+
+Al usar ⌥← y ⌥→ se reutilizan durante un máximo de 1.5 segundos las referencias de Accesibilidad y la distribución de las filas. Se comprueban los marcos actuales, la identidad del proceso y la pertenencia al Space. Los cambios de pantalla, permisos o ventanas invalidan la caché. Si falta una fila se recalcula el diseño. La animación conserva el enlace con la pantalla al cambiar de dirección y puede omitir un fotograma intermedio si llega tarde.
+
+Tras 1.2 segundos de inactividad de las flechas horizontales, la app reemplaza el resumen local en `~/Library/Caches/NativeColumns-navigation.json`. No envía datos ni guarda títulos, identificadores de ventana o secuencias de teclas. Los tiempos resumen las últimas 256 muestras de cada tipo del proceso actual, en milisegundos. Los contadores son acumulativos desde que se abrió la app.
+
+- `queueMs` estima la espera antes de atender el evento.
+- `handlerMs` mide el trabajo síncrono del atajo, incluidas las flechas que llegan a un extremo.
+- `firstPositionWriteMs` va del evento a la primera escritura de posición confirmada por Accesibilidad. No mide la presentación física de píxeles. Cambiar de foco sin mover ventanas no genera esa muestra.
+- `finishedMs` cubre las transiciones con movimiento que llegan al final. Las redirigidas se cuentan en `retargets`.
+- `cacheHits`, `arrowScans`, `focusConfirmations` y `skippedFrames` miden reutilización, inspecciones completas, confirmaciones del foco y fotogramas omitidos por sobrecarga.
+
+## Desarrollo
+
+- `swift test` ejecuta los tests del motor y la recuperación.
+- `swift run native-columns` muestra en terminal las columnas calculadas, sin mover nada.
+- `swift run native-columns --watch` actualiza la vista previa al cambiar de Space. Ctrl+C finaliza la observación.
+- `Scripts/package.sh` genera y firma localmente `.build/NativeColumns.app`. Una recompilación puede requerir renovar el permiso de Accesibilidad.
+- `.build/NativeColumns.app/Contents/MacOS/NativeColumns --check-hotkeys` verifica la disponibilidad de los atajos con la app cerrada.
+
+## Límites
+
+Solo admite un monitor y Spaces normales. Usa símbolos privados de SkyLight para la lectura y una API privada para asociar IDs con elementos de Accesibilidad. El sistema puede cambiar esas interfaces. La vista previa filtra por tamaño, capa y pertenencia al escritorio. La app exige además ventanas estándar movibles y redimensionables. Excluye paneles flotantes, diálogos, ventanas minimizadas y superficies compartidas entre escritorios. Algunas aplicaciones limitan el desplazamiento fuera del monitor. Las pilas, proporciones y el desplazamiento se mantienen en memoria hasta salir. Para recuperar las posiciones originales tras un cierre inesperado, usa ⌥⇧T en el escritorio correspondiente, aunque aparezca como libre. Los atajos se identifican por posición física del teclado estadounidense. Cuando las filas no caben por sus tamaños mínimos, solo se presenta la fila activa de esa columna y se puede navegar entre ellas con ⌥↑ y ⌥↓.

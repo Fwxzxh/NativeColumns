@@ -1,0 +1,69 @@
+import Foundation
+
+public enum LayoutMode: String, Codable, CaseIterable, Sendable {
+    case tiling, floating
+}
+
+public struct Gaps: Codable, Equatable, Sendable {
+    public var top = 12, bottom = 12, left = 12, right = 12, inner = 12
+    public init() {}
+    public var valid: Bool { [top,bottom,left,right,inner].allSatisfy { (0...80).contains($0) } }
+    public var spacing: CGFloat { CGFloat(inner) }
+
+    public func box(_ area: CGRect) -> CGRect {
+        CGRect(x: area.minX + CGFloat(left), y: area.minY + CGFloat(top),
+               width: area.width - CGFloat(left + right), height: area.height - CGFloat(top + bottom))
+    }
+    // The strip engine subtracts its inter-window gap on all four sides.
+    public func container(_ area: CGRect) -> CGRect {
+        box(area).insetBy(dx: -spacing, dy: -spacing)
+    }
+
+    public mutating func set(_ name: String, _ value: Int) -> Bool {
+        guard (0...80).contains(value) else { return false }
+        switch name {
+        case "top": top = value
+        case "bottom": bottom = value
+        case "left": left = value
+        case "right": right = value
+        case "inner": inner = value
+        default: return false
+        }
+        return true
+    }
+}
+
+public struct WorkspaceConfig: Codable, Equatable, Sendable {
+    public var modes: [String:LayoutMode] = [:]
+    public var gaps = Gaps()
+    public init() {}
+}
+
+public struct LayoutSnapshot: Codable {
+    private let strip: Strip
+    private let members: [SavedWindow]
+    public init(_ layout: Strip, members: [SavedWindow]) {
+        strip = layout
+        self.members = members.filter { layout.order.contains($0.id) }
+    }
+
+    public func recall(_ live: [SavedWindow]) -> Strip? {
+        let survivors = live.filter { w in members.contains { $0.matches(w) } }.map(\.id)
+        guard !survivors.isEmpty else { return nil }
+        var result = strip
+        // Drop stale identities before admitting newly opened windows, even for reused IDs.
+        let focus = strip.current.flatMap { survivors.contains($0) ? $0 : nil } ?? survivors.first
+        result.update(windows: survivors, focused: focus)
+        result.update(windows: live.map(\.id), focused: focus)
+        return result
+    }
+}
+
+extension Journal {
+    public mutating func capture(_ layout: Strip, in space: UInt64) {
+        let members = entries.filter { $0.space == space }
+        let snapshot = LayoutSnapshot(layout, members: members)
+        if snapshots == nil { snapshots = [:] }
+        snapshots?[space] = snapshot
+    }
+}

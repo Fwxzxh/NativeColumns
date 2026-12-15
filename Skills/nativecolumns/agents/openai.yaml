@@ -1,0 +1,4 @@
+interface:
+  display_name: "NativeColumns"
+  short_description: "Configura los escritorios y márgenes de NativeColumns"
+  default_prompt: "Usa $nativecolumns para consultar o cambiar la configuración de mis escritorios."

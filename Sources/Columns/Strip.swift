@@ -1,0 +1,133 @@
+import Foundation
+
+public enum Command: UInt32, CaseIterable, Sendable {
+    case tile = 1, left, right, swapLeft, swapRight, restore, quit, settings
+    case up, down, swapUp, swapDown, groupLeft, groupRight, previous, firstColumn, lastColumn
+    case smaller, larger, shrink, grow, balance, fullWidth, shorter, taller, resetHeight
+    case moveLeft, moveRight, toggleLayout, toggleFloating
+}
+
+public struct Strip: Codable {
+    struct Column: Codable {
+        var ids: [UInt32]
+        var selected: UInt32
+        var width: CGFloat = 0.5
+        var full = false
+        init(_ id: UInt32) { ids = [id]; selected = id }
+    }
+    public internal(set) var offset: CGFloat = 0
+    var columns: [Column] = []
+    var heights: [UInt32: CGFloat] = [:]
+    public private(set) var current: UInt32?
+    private var previous: UInt32?
+    public private(set) var first = 0
+    public init() {}
+    public var order: [UInt32] { columns.flatMap(\.ids) }
+    public var visible: [UInt32] { columns.dropFirst(first).prefix(2).flatMap(\.ids) }
+
+    private mutating func select(_ id: UInt32) {
+        guard let i = columns.firstIndex(where: { $0.ids.contains(id) }) else { return }
+        if id != current { previous = current; current = id }
+        columns[i].selected = id
+        first = min(i, max(first, i - 1))
+        first = min(first, max(0, columns.count - 2))
+    }
+
+    public mutating func update(windows: [UInt32], focused: UInt32?) {
+        let anchor = columns.indices.contains(first) ? columns[first].selected : nil
+        let incoming = Set(windows)
+        for i in columns.indices {
+            columns[i].ids.removeAll { !incoming.contains($0) }
+            if !incoming.contains(columns[i].selected), let other = columns[i].ids.first {
+                columns[i].selected = other
+            }
+        }
+        columns.removeAll { $0.ids.isEmpty }
+        heights = heights.filter { incoming.contains($0.key) }
+        var known = Set(order)
+        for id in windows where known.insert(id).inserted { columns.append(Column(id)) }
+        if let anchor, let index = columns.firstIndex(where: { $0.ids.contains(anchor) }) { first = index }
+        first = min(first, max(0, columns.count - 2))
+        if let focused { select(focused) }
+    }
+
+    public mutating func navigate(_ command: Command, from focus: UInt32,
+                                  area: CGRect? = nil, minimums: [UInt32: CGSize] = [:],
+                                  gap: CGFloat = 12) -> UInt32? {
+        guard let i = columns.firstIndex(where: { $0.ids.contains(focus) }),
+              let row = columns[i].ids.firstIndex(of: focus) else { return nil }
+        select(focus)
+        var next = focus
+        switch command {
+        case .previous:
+            guard let previous, order.contains(previous) else { return nil }
+            next = previous
+        case .firstColumn: next = columns[0].selected
+        case .lastColumn: next = columns[columns.count - 1].selected
+        case .left, .right, .swapLeft, .swapRight:
+            let j = i + ((command == .left || command == .swapLeft) ? -1 : 1)
+            guard columns.indices.contains(j) else { return nil }
+            if command == .left || command == .right { next = columns[j].selected }
+            else { columns.swapAt(i, j) }
+        case .up, .down, .swapUp, .swapDown:
+            let j = row + ((command == .up || command == .swapUp) ? -1 : 1)
+            guard columns[i].ids.indices.contains(j) else { return nil }
+            if command == .up || command == .down { next = columns[i].ids[j] }
+            else { columns[i].ids.swapAt(row, j) }
+        case .moveLeft, .moveRight, .groupLeft, .groupRight:
+            let left = command == .groupLeft || command == .moveLeft
+            if columns[i].ids.count == 1 {
+                let j = i + (left ? -1 : 1)
+                guard columns.indices.contains(j) else { return nil }
+                if let area {
+                    let rows = columns[j].ids + [focus]
+                    let required = rows.reduce(CGFloat(rows.count + 1) * gap) {
+                        $0 + (minimums[$1]?.height ?? .infinity)
+                    }
+                    if required > area.height {
+                        // Preserve every row when the neighboring stack is already full.
+                        guard command == .moveLeft || command == .moveRight else { return nil }
+                        columns.swapAt(i, j)
+                        select(focus)
+                        return focus
+                    }
+                }
+                columns[j].ids.append(focus)
+                columns.remove(at: i)
+            } else {
+                columns[i].ids.remove(at: row)
+                columns[i].selected = columns[i].ids[min(row, columns[i].ids.count - 1)]
+                columns.insert(Column(focus), at: left ? i : i + 1)
+            }
+            heights[focus] = nil
+        case .fullWidth: columns[i].full.toggle()
+        case .balance:
+            heights.removeAll()
+            for k in columns.indices { columns[k].width = 0.5; columns[k].full = false }
+        case .shrink, .grow, .smaller, .larger:
+            let presets: [CGFloat] = [1/3, 0.5, 2/3]
+            let old = columns[i].width
+            let width: CGFloat
+            switch command {
+            case .smaller: width = presets.last { $0 < old - 0.001 } ?? 2/3
+            case .larger: width = presets.first { $0 > old + 0.001 } ?? 1/3
+            default: width = min(0.95, max(0.05, old + (command == .grow ? 0.05 : -0.05)))
+            }
+            columns[i].full = false
+            columns[i].width = width
+
+        case .shorter, .taller, .resetHeight:
+            let ids = columns[i].ids
+            guard ids.count > 1 else { return nil }
+            let equal = 1 / CGFloat(ids.count)
+            if command == .resetHeight { for id in ids { heights[id] = nil } }
+            else {
+                let share = min(0.95, max(0.05, (heights[focus] ?? equal) + (command == .taller ? 0.05 : -0.05)))
+                for id in ids { heights[id] = id == focus ? share : (1 - share) / CGFloat(ids.count - 1) }
+            }
+        default: return nil
+        }
+        select(next)
+        return next
+    }
+}

@@ -1,0 +1,216 @@
+import AppKit
+import Columns
+
+@MainActor
+final class FocusMonitor: NSObject {
+    var exception: (UInt64, UInt32) -> Bool = { _,_ in false }
+    let preferences = Preferences()
+    lazy var panel = PreferencesPanel(model: preferences)
+    private let border = OutlinePanel()
+    private let windowID = dlsym(dlopen(nil, RTLD_LAZY), "_AXUIElementGetWindow")
+    private var observer: AXObserver?
+    private var pid: pid_t?
+    private var pending: DispatchWorkItem?
+    private var refreshTimer: Timer?
+    var permissionChanged: (() -> Void)?
+    private var previousTrust = AXIsProcessTrusted()
+    var layout: (UInt64) -> Strip? = { _ in nil }
+    private var scrolling = false
+
+    func setScrolling(_ moving: Bool) {
+        scrolling = moving
+        if moving {
+            pending?.cancel()
+            border.orderOut(nil)
+        } else { schedule() }
+    }
+
+    private var status: NSStatusItem?
+
+    @objc func togglePanel() {
+        if panel.isVisible { panel.close() } else { show() }
+    }
+
+    func start() {
+        status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        if let button = status?.button {
+            button.target = self
+            button.action = #selector(togglePanel)
+        }
+        preferences.redraw = { [weak self] in self?.refresh() }
+        let center = NSWorkspace.shared.notificationCenter
+        center.addObserver(self, selector: #selector(changed), name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        center.addObserver(self, selector: #selector(changed), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(changed), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(panelClosed), name: NSWindow.willCloseNotification, object: panel)
+        show()
+    }
+
+    @objc private func panelClosed() {
+        preferences.title = ""
+    }
+
+    func show() {
+        panel.orderFrontRegardless()
+        preferences.verifyAccess()
+    }
+
+    private func updateTimer(fallback: Bool) {
+        let interval: Double = fallback && preferences.outline ? 0.25 : (panel.isVisible ? 1 : 0)
+        guard interval != (refreshTimer?.timeInterval ?? 0) else { return }
+        refreshTimer?.invalidate()
+        refreshTimer = nil
+        guard interval > 0 else { return }
+        refreshTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if interval < 1 || !self.panel.isVisible || self.preferences.trusted != AXIsProcessTrusted() {
+                    self.refresh()
+                }
+            }
+        }
+    }
+
+    @objc private func changed() {
+        border.orderOut(nil)
+        schedule(after: 0.12)
+    }
+
+    func schedule(after delay: Double = 0.025) {
+        guard !scrolling else { return }
+        pending?.cancel()
+        let work = DispatchWorkItem { [weak self] in self?.refresh() }
+        pending = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func follow(_ next: pid_t?) {
+        guard next != pid else { return }
+        if let observer { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes) }
+        observer = nil
+        pid = nil
+        guard let next, AXObserverCreate(next, { _,_,_,context in
+            guard let context else { return }
+            let monitor = Unmanaged<FocusMonitor>.fromOpaque(context).takeUnretainedValue()
+            MainActor.assumeIsolated { monitor.schedule() }
+        }, &observer) == .success, let observer else { return }
+        pid = next
+        let app = AXUIElementCreateApplication(next)
+        AXUIElementSetMessagingTimeout(app, 0.2)
+        for name in [kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification,
+                     kAXMovedNotification, kAXResizedNotification, kAXTitleChangedNotification,
+                     kAXWindowMiniaturizedNotification, kAXUIElementDestroyedNotification] {
+            AXObserverAddNotification(observer, app, name as CFString, Unmanaged.passUnretained(self).toOpaque())
+        }
+        CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+    }
+
+    private func focusedWindow(_ owner: pid_t) -> AXUIElement? {
+        guard preferences.trusted else { return nil }
+        let root = AXUIElementCreateApplication(owner)
+        AXUIElementSetMessagingTimeout(root, 0.2)
+        guard let value = attribute(root, kAXFocusedWindowAttribute),
+              CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        return (value as! AXUIElement)
+    }
+
+    private func refresh() {
+        guard !scrolling else { return }
+        let desktop = Desktop.current()
+        let trusted = AXIsProcessTrusted()
+        if previousTrust != trusted {
+            previousTrust = trusted
+            permissionChanged?()
+        }
+        if preferences.trusted != trusted {
+            preferences.trusted = trusted
+            preferences.checkedAt = Date()
+        }
+        if preferences.available != (desktop != nil) { preferences.available = desktop != nil }
+        let strip = desktop.flatMap { layout($0.id) }
+        let active = strip != nil
+        if preferences.managed != active { preferences.managed = active }
+        let statusText = !trusted ? "Falta Accesibilidad" : (active && preferences.arrows ? "Flechas activas" : "Flechas inactivas")
+        let tiled = trusted && active
+        let mode = tiled ? "Tiling" : "Flotante"
+        let panelTitle = "NativeColumns · " + mode + " · " + statusText
+        if let button = status?.button {
+            let label = panelTitle + " (⌃⌥,)"
+            if button.toolTip != label {
+                button.image = NSImage(systemSymbolName: tiled ? "rectangle.split.3x1" : "rectangle.on.rectangle",
+                                       accessibilityDescription: label)
+                button.image?.isTemplate = true
+                button.title = button.image == nil ? (tiled ? "T" : "F") : ""
+                button.toolTip = label
+            }
+        }
+        if panel.title != panelTitle { panel.title = panelTitle }
+        var diagnosis = "Sin ventana compatible"
+        defer {
+            if preferences.diagnosis != diagnosis { preferences.diagnosis = diagnosis }
+        }
+        var fallback = false
+        defer { updateTimer(fallback: fallback) }
+        guard let app = NSWorkspace.shared.frontmostApplication, app.activationPolicy == .regular,
+              app.processIdentifier != getpid() else {
+            follow(nil)
+            preferences.name = ""
+            preferences.icon = nil
+            preferences.title = ""
+            border.orderOut(nil)
+            return
+        }
+        let owner = app.processIdentifier
+        if preferences.name != app.localizedName || preferences.icon == nil {
+            preferences.name = app.localizedName ?? ""
+            preferences.icon = app.icon
+        }
+        follow(trusted ? owner : nil)
+        let ax = focusedWindow(owner)
+        let title = panel.isVisible ? ax.flatMap { attribute($0, kAXTitleAttribute) as? String } ?? "" : ""
+        if preferences.title != title { preferences.title = title }
+        guard let desktop, preferences.outline || panel.isVisible
+        else { border.orderOut(nil); return }
+
+        var id: UInt32 = 0
+        if let ax, let symbol = windowID,
+           unsafeBitCast(symbol, to: AXID.self)(ax, &id) != 0 { id = 0 }
+        fallback = (active || panel.isVisible) && (id == 0 || observer == nil)
+        // WindowServer returns visible windows front to back, even without AX.
+        let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0)
+            as? [[String: Any]] ?? []
+        for row in rows {
+            guard row["kCGWindowOwnerPID"] as? pid_t == owner,
+                  let layer = row["kCGWindowLayer"] as? Int, id != 0 || layer == 0,
+                  id == 0 || row["kCGWindowNumber"] as? UInt32 == id,
+                  let dict = row["kCGWindowBounds"] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: dict),
+                  frame.width > 0, frame.height > 0, frame.intersects(desktop.area)
+            else { continue }
+            var result = Window.decision(app, ax, layer: layer, area: desktop.area)
+            if result.mode == .tiled, let number = row["kCGWindowNumber"] as? UInt32, !desktop.contains(number) {
+                result = Decision(.ignored, "Ventana compartida entre escritorios")
+            }
+            if result.mode == .tiled && exception(desktop.id, id) {
+                result = Decision(.floating, "Excepción de esta ventana")
+            }
+            diagnosis = !trusted && result.mode == .deferred
+                ? "Pendiente · Se requiere Accesibilidad"
+                : result.mode.rawValue + " · " + result.reason
+            let visible = Set(rows.compactMap { row -> UInt32? in
+                guard row["kCGWindowLayer"] as? Int == 0,
+                      let rect = row["kCGWindowBounds"] as? NSDictionary,
+                      let bounds = CGRect(dictionaryRepresentation: rect),
+                      bounds.intersects(desktop.area) else { return nil }
+                return row["kCGWindowNumber"] as? UInt32
+            })
+            if trusted, id != 0, strip?.showsFocusBorder(for: id, mode: result.mode, onScreen: visible) == true {
+                border.draw(frame, preferences: preferences)
+            } else {
+                border.orderOut(nil)
+            }
+            return
+        }
+        border.orderOut(nil)
+    }
+}

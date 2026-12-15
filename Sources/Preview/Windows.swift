@@ -1,0 +1,178 @@
+import AppKit
+import Columns
+
+typealias AXID = @convention(c) (AXUIElement, UnsafeMutablePointer<UInt32>) -> Int32
+
+@MainActor
+struct Desktop {
+    let id: UInt64
+    let area: CGRect
+    static func currentID() -> UInt64? {
+        guard let displays = readDisplays(cid)?.takeRetainedValue() as? [[String: Any]], displays.count == 1,
+              let space = displays.first?["Current Space"] as? [String: Any],
+              space["type"] as? Int == 0, let id = space["ManagedSpaceID"] as? UInt64 else { return nil }
+        return id
+    }
+    static func current() -> Desktop? {
+        guard NSScreen.screens.count == 1, let screen = NSScreen.screens.first,
+              let id = currentID() else { return nil }
+        let f = screen.visibleFrame
+        return Desktop(id: id, area: CGRect(x: f.minX, y: screen.frame.maxY - f.maxY,
+                                            width: f.width, height: f.height))
+    }
+    func contains(_ number: UInt32) -> Bool {
+        let spaces = lookup(cid, 7, [NSNumber(value: number)] as CFArray)?.takeRetainedValue() as? [UInt64]
+        return spaces == [id]
+    }
+}
+
+func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
+    var result: CFTypeRef?
+    AXUIElementCopyAttributeValue(element, key as CFString, &result)
+    return result
+}
+
+@MainActor
+struct Window {
+    static var gaps = Gaps()
+    private static let windowID = dlsym(dlopen(nil, RTLD_LAZY), "_AXUIElementGetWindow")
+    let app: NSRunningApplication
+    let ax: AXUIElement
+    let record: SavedWindow
+    var id: UInt32 { record.id }
+
+    var minimum: CGSize { AppSizeConstraints.minimum(app.bundleIdentifier ?? "") }
+
+    static func decision(_ app: NSRunningApplication, _ ax: AXUIElement?, layer: Int,
+                         area: CGRect) -> Decision {
+        var facts = WindowFacts(app.bundleIdentifier ?? "")
+        facts.layer = layer
+        if let ax {
+            facts.role = attribute(ax, kAXRoleAttribute) as? String
+            facts.subrole = attribute(ax, kAXSubroleAttribute) as? String
+            facts.modal = attribute(ax, kAXModalAttribute) as? Bool == true
+            facts.minimized = attribute(ax, kAXMinimizedAttribute) as? Bool == true
+            facts.fullscreen = attribute(ax, "AXFullScreen") as? Bool == true
+            if let parent = attribute(ax, kAXParentAttribute), CFGetTypeID(parent) == AXUIElementGetTypeID() {
+                facts.child = attribute(parent as! AXUIElement, kAXRoleAttribute) as? String == kAXWindowRole
+            }
+            if WindowRules.browser(facts.bundle) { facts.title = attribute(ax, kAXTitleAttribute) as? String }
+            func settable(_ key: String) -> Bool? {
+                var flag = DarwinBoolean(false)
+                return AXUIElementIsAttributeSettable(ax, key as CFString, &flag) == .success ? flag.boolValue : nil
+            }
+            facts.movable = settable(kAXPositionAttribute)
+            facts.resizable = settable(kAXSizeAttribute)
+        }
+        let result = WindowRules.classify(facts)
+        let minimum = AppSizeConstraints.minimum(facts.bundle)
+        if result.mode == .tiled && (minimum.width > gaps.box(area).width || minimum.height > gaps.box(area).height) {
+            return Decision(.floating, "Mínimo mayor que el área útil")
+        }
+        return result
+    }
+
+    static func focusedID() -> UInt32? {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+              let symbol = windowID else { return nil }
+        let root = AXUIElementCreateApplication(app.processIdentifier)
+        AXUIElementSetMessagingTimeout(root, 0.2)
+        guard let value = attribute(root, kAXFocusedWindowAttribute),
+              CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        var id: UInt32 = 0
+        return unsafeBitCast(symbol, to: AXID.self)(value as! AXUIElement, &id) == 0 ? id : nil
+    }
+
+    static func scan(_ desktop: Desktop, restoring: Journal? = nil, pending: () -> Void = {}) -> [Window] {
+        guard let symbol = windowID,
+              let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0)
+                as? [[String: Any]] else { return [] }
+        let number = unsafeBitCast(symbol, to: AXID.self)
+        var cache: [pid_t: [UInt32: AXUIElement]] = [:]
+        var windows: [Window] = []
+        for row in rows {
+            guard row["kCGWindowLayer"] as? Int == 0, let id = row["kCGWindowNumber"] as? UInt32,
+                  let pid = row["kCGWindowOwnerPID"] as? pid_t,
+                  let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy == .regular,
+                  let launch = app.launchDate, !app.isHidden,
+                  let dict = row["kCGWindowBounds"] as? NSDictionary,
+                  let frame = CGRect(dictionaryRepresentation: dict),
+                  frame.width > 0, frame.height > 0, frame.intersects(desktop.area),
+                  desktop.contains(id) else { continue }
+            if cache[pid] == nil {
+                let root = AXUIElementCreateApplication(pid)
+                AXUIElementSetMessagingTimeout(root, 0.25)
+                cache[pid] = [:]
+                for element in attribute(root, kAXWindowsAttribute) as? [AXUIElement] ?? [] {
+                    var key: UInt32 = 0
+                    if number(element, &key) == 0 { cache[pid]?[key] = element }
+                }
+            }
+            guard let ax = cache[pid]?[id] else { pending(); continue }
+            let result = decision(app, ax, layer: 0, area: desktop.area)
+            let record = SavedWindow(space: desktop.id, id: id, pid: pid, launch: launch, frame: frame)
+            if result.mode == .deferred { pending() }
+            // A previously managed utility can still recover its pre-update frame.
+            let recovery = result.mode == .floating && restoring?.original(for: record) != nil
+                && attribute(ax, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole
+                && attribute(ax, kAXModalAttribute) as? Bool != true
+            if result.mode == .tiled || recovery {
+                windows.append(Window(app: app, ax: ax, record: record))
+            }
+        }
+        return windows
+    }
+
+    func place(_ frame: CGRect, on desktop: Desktop) -> Bool {
+        if record.frame == frame { return true }
+        guard Desktop.currentID() == desktop.id, desktop.contains(id),
+              frame.intersects(desktop.area),
+              !app.isTerminated else { return false }
+        for step in FrameChange.steps(from: record.frame, to: frame, within: desktop.area) {
+            let result: AXError
+            switch step {
+            case .move(var point):
+                guard let value = AXValueCreate(.cgPoint, &point) else { return false }
+                result = AXUIElementSetAttributeValue(ax, kAXPositionAttribute as CFString, value)
+            case .resize(var size):
+                guard let value = AXValueCreate(.cgSize, &size) else { return false }
+                result = AXUIElementSetAttributeValue(ax, kAXSizeAttribute as CFString, value)
+            }
+            guard result == .success else { return false }
+        }
+        return true
+    }
+}
+
+// Reuse AX handles only for a short burst. Read current geometry and identity
+// from WindowServer each time, including when a previous transition is in flight.
+@MainActor
+struct NavigationCache {
+    let desktop: Desktop
+    let windows: [Window]
+    let expires: TimeInterval
+    var frames: [UInt32: CGRect]
+
+    func refreshed(on current: Desktop) -> [Window]? {
+        guard current.id == desktop.id, current.area == desktop.area,
+              ProcessInfo.processInfo.systemUptime < expires,
+              let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements], 0)
+                as? [[String: Any]] else { return nil }
+        var remaining = Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0) })
+        var result: [Window] = []
+        for row in rows {
+            guard let id = row["kCGWindowNumber"] as? UInt32,
+                  let w = remaining.removeValue(forKey: id) else { continue }
+            guard row["kCGWindowOwnerPID"] as? pid_t == w.record.pid,
+                  row["kCGWindowLayer"] as? Int == 0,
+                  !w.app.isTerminated, !w.app.isHidden, desktop.contains(id),
+                  let dict = row["kCGWindowBounds"] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: dict),
+                  rect.intersects(current.area), !rect.isEmpty else { return nil }
+            let updated = SavedWindow(space: desktop.id, id: id, pid: w.record.pid,
+                                      launch: w.record.launch, frame: rect)
+            result.append(Window(app: w.app, ax: w.ax, record: updated))
+        }
+        return remaining.isEmpty ? result : nil
+    }
+}

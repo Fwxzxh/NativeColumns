@@ -1,0 +1,496 @@
+import AppKit
+import Carbon.HIToolbox
+import Columns
+
+@MainActor
+final class Manager: NSObject, NSApplicationDelegate {
+    private lazy var monitor = FocusMonitor()
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        monitor.show()
+        return false
+    }
+
+    private let animation = ScrollAnimation()
+    private var cache: NavigationCache?
+    private var focusWork: DispatchWorkItem?
+    private var expectedFocus: (id: UInt32, deadline: Double)?
+    private var layouts: [UInt64: Strip] = [:]
+    private var journal = Journal()
+    private var snapshotTimer: DispatchWorkItem?
+    private var settings: WorkspaceConfig { monitor.preferences.config }
+
+    private func snapshot(_ id: UInt64) {
+        guard let strip = layouts[id], !strip.order.isEmpty else { return }
+        journal.capture(strip, in: id)
+    }
+
+    private func flushLayouts() {
+        snapshotTimer?.cancel()
+        for id in layouts.keys { snapshot(id) }
+        _ = save()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) { flushLayouts() }
+
+    private func write(_ change: (inout WorkspaceConfig) -> Void) -> Bool {
+        do {
+            monitor.preferences.config = try Configuration.edit(change)
+            Window.gaps = settings.gaps
+            return true
+        } catch { NSSound.beep(); return false }
+    }
+
+    private func selectMode(_ info: SpaceInfo, _ mode: LayoutMode) {
+        guard write({ $0.modes[info.key] = mode }) else { return }
+        if Desktop.currentID() == info.id { syncNavigation() }
+        monitor.schedule()
+    }
+
+    @objc private func reloadConfig() {
+        guard let next = try? Configuration.load() else { NSSound.beep(); return }
+        let old = settings
+        monitor.preferences.config = next
+        Window.gaps = next.gaps
+        let current = SpaceInfo.list().first { $0.current }
+        if old.gaps != next.gaps || current.map({ old.modes[$0.key] != next.modes[$0.key] }) == true {
+            syncNavigation()
+        }
+    }
+
+    private func updateGaps(_ gaps: Gaps) {
+        guard write({ $0.gaps = gaps }) else { return }
+        syncNavigation()
+    }
+
+    private let file = URL.applicationSupportDirectory.appendingPathComponent("NativeColumns/frames.json")
+    private var keys: [Command: EventHotKeyRef] = [:]
+    private var timer: DispatchWorkItem?
+    private var observing: Set<pid_t> = []
+    private var observers: [AXObserver] = []
+    private var retries = 0
+    private var lastIDs: [UInt32] = []
+    private var lastSpace: UInt64?
+    private static let signature: UInt32 = 0x4E434F4C
+
+    func start() {
+        if FileManager.default.fileExists(atPath: file.path) {
+            do { journal = try JSONDecoder().decode(Journal.self, from: Data(contentsOf: file)) }
+            catch { stop("No se pudo leer el respaldo de posiciones."); return }
+        }
+        guard registerKeys() else { stop("No se pudieron reservar los atajos. Comprueba si otra app los usa."); return }
+        let center = NSWorkspace.shared.notificationCenter
+        center.addObserver(self, selector: #selector(spaceChanged), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        center.addObserver(self, selector: #selector(focusChanged), name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        for name in [NSWorkspace.didHideApplicationNotification, NSWorkspace.didUnhideApplicationNotification,
+                     NSWorkspace.didTerminateApplicationNotification] {
+            center.addObserver(self, selector: #selector(schedule), name: name, object: nil)
+        }
+        animation.stateChanged = { [weak self] moving in self?.monitor.setScrolling(moving) }
+        monitor.layout = { [weak self] space in self?.layouts[space] }
+        monitor.preferences.quit = { [weak self] in self?.quit() }
+        monitor.preferences.toggle = { [weak self] in
+            guard let self, let desktop = Desktop.current() else { return }
+            self.run(self.layouts[desktop.id] == nil ? .tile : .restore)
+        }
+        NotificationCenter.default.addObserver(self, selector: #selector(spaceChanged),
+            name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        monitor.permissionChanged = { [weak self] in
+            self?.cache = nil
+            self?.animation.cancel()
+            self?.syncNavigation()
+        }
+        monitor.preferences.selectMode = { [weak self] in self?.selectMode($0,$1) }
+        monitor.preferences.updateGaps = { [weak self] in self?.updateGaps($0) }
+        monitor.preferences.refreshSpaces = { SpaceInfo.list() }
+        monitor.exception = { [weak self] space,id in
+            self?.journal.exceptions?.contains { $0.space == space && $0.id == id } == true
+        }
+        DistributedNotificationCenter.default().addObserver(self, selector: #selector(reloadConfig),
+            name: Configuration.changed, object: nil)
+        do { monitor.preferences.config = try Configuration.load() }
+        catch { stop("No se pudo leer configuration.json."); return }
+        Window.gaps = settings.gaps
+        monitor.start()
+        syncNavigation()
+    }
+
+    private func stop(_ message: String) {
+        let alert = NSAlert()
+        alert.messageText = message
+        alert.runModal()
+        NSApp.terminate(nil)
+    }
+
+    func registerKeys() -> Bool {
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        let status = InstallEventHandler(GetApplicationEventTarget(), { _, event, context in
+            var hot = EventHotKeyID()
+            guard let context, let event,
+                  GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
+                                    nil, MemoryLayout<EventHotKeyID>.size, nil, &hot) == noErr,
+                  let command = Command(rawValue: hot.id) else { return OSStatus(eventNotHandledErr) }
+            let manager = Unmanaged<Manager>.fromOpaque(context).takeUnretainedValue()
+            let received = ProcessInfo.processInfo.systemUptime
+            let timestamp = received - max(0, GetCurrentEventTime() - GetEventTime(event))
+            MainActor.assumeIsolated {
+                if command == .left || command == .right {
+                    manager.run(command, eventTime: timestamp)
+                    Performance.shared.record(event: timestamp, received: received)
+                } else { manager.run(command) }
+            }
+            return noErr
+        }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), nil)
+        guard status == noErr else { return false }
+        return register(Shortcut.global)
+    }
+
+    private func register(_ bindings: [Shortcut]) -> Bool {
+        var added: [Command] = []
+        for binding in bindings where keys[binding.command] == nil {
+            var ref: EventHotKeyRef?
+            let hot = EventHotKeyID(signature: Self.signature, id: binding.command.rawValue)
+            guard RegisterEventHotKey(UInt32(binding.code), binding.modifiers, hot,
+                                      GetApplicationEventTarget(), 0, &ref) == noErr,
+                  let ref else {
+                for command in added { unregister(command) }
+                return false
+            }
+            keys[binding.command] = ref
+            added.append(binding.command)
+        }
+        return true
+    }
+
+    private func unregister(_ command: Command) {
+        if let ref = keys.removeValue(forKey: command) { UnregisterEventHotKey(ref) }
+    }
+
+    @discardableResult
+    func navigation(_ enabled: Bool) -> Bool {
+        defer {
+            let unavailable = enabled ? Shortcut.navigation.filter { keys[$0.command] == nil }.count : 0
+            if monitor.preferences.unavailable != unavailable { monitor.preferences.unavailable = unavailable }
+            let ready = Shortcut.navigation.prefix(4).allSatisfy { keys[$0.command] != nil }
+            if monitor.preferences.arrows != ready {
+                monitor.preferences.arrows = ready
+                monitor.schedule()
+            }
+        }
+        if enabled {
+            if keys.count == Command.allCases.count { return true }
+            guard register(Array(Shortcut.navigation.prefix(4))) else { return false }
+            for binding in Shortcut.navigation.dropFirst(4) { _ = register([binding]) }
+            return true
+        }
+        for binding in Shortcut.navigation { unregister(binding.command) }
+        return true
+    }
+
+    func checkFloatingKey() -> Bool { register(Shortcut.floating) }
+    var registeredCount: Int { keys.count }
+
+    private func syncNavigation() {
+        cache = nil
+        lastSpace = nil
+        let spaces = SpaceInfo.list()
+        monitor.preferences.spaces = spaces
+        defer { monitor.schedule() }
+        guard AXIsProcessTrusted(), let desktop = Desktop.current(),
+              let info = spaces.first(where: { $0.id == desktop.id }) else {
+            navigation(false)
+            unregister(.toggleFloating)
+            return
+        }
+        switch settings.modes[info.key] {
+        case .tiling:
+            run(.tile)
+        case .floating:
+            if layouts[desktop.id] != nil || journal.entries.contains(where: { $0.space == desktop.id }) {
+                run(.restore)
+            } else { navigation(false); unregister(.toggleFloating); observe([]) }
+        case nil:
+            guard journal.entries.filter({ $0.space == desktop.id }).count >= 2 else { return }
+            let windows = Window.scan(desktop)
+            let minimums = Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0.minimum) })
+            guard let strip = journal.resume(windows.map(\.record), in: desktop.area, minimums: minimums),
+                  Desktop.current()?.id == desktop.id else { return }
+            layouts[desktop.id] = strip
+            run(.tile)
+        }
+    }
+
+    @objc private func spaceChanged() {
+        unregister(.toggleFloating)
+        monitor.preferences.spaces = SpaceInfo.list()
+        timer?.cancel()
+        focusWork?.cancel()
+        expectedFocus = nil
+        cache = nil
+        animation.cancel()
+        navigation(false)
+        lastSpace = nil
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+            self?.syncNavigation()
+        }
+    }
+
+    @objc private func focusChanged() {
+        focusWork?.cancel()
+        guard !layouts.isEmpty else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            if let expected = self.expectedFocus, ProcessInfo.processInfo.systemUptime < expected.deadline,
+               self.lastSpace == Desktop.currentID(), Window.focusedID() == expected.id {
+                Performance.shared.confirmations += 1
+                self.expectedFocus = nil
+                return
+            }
+            self.expectedFocus = nil
+            self.run(nil)
+        }
+        focusWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(24), execute: work)
+    }
+
+    @objc private func schedule() {
+        cache = nil
+        enqueue(after: 180)
+    }
+
+    private func enqueue(after milliseconds: Int) {
+        timer?.cancel()
+        guard !layouts.isEmpty else { return }
+        let work = DispatchWorkItem { [weak self] in self?.run(nil) }
+        timer = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(milliseconds), execute: work)
+    }
+
+    private func observe(_ windows: [Window]) {
+        let owners = Set(windows.map { $0.record.pid })
+        if owners == observing { return }
+        observing = []
+        for observer in observers {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
+        }
+        observers.removeAll()
+        for pid in owners {
+            var value: AXObserver?
+            guard AXObserverCreate(pid, { _,_,notification,context in
+                guard let context else { return }
+                let manager = Unmanaged<Manager>.fromOpaque(context).takeUnretainedValue()
+                let focus = (notification as String) == kAXFocusedWindowChangedNotification
+                MainActor.assumeIsolated {
+                    if focus { manager.focusChanged() } else { manager.schedule() }
+                }
+            }, &value) == .success, let observer = value else { continue }
+            let root = AXUIElementCreateApplication(pid)
+            for name in [kAXFocusedWindowChangedNotification, kAXWindowCreatedNotification,
+                         kAXUIElementDestroyedNotification, kAXWindowMiniaturizedNotification,
+                         kAXWindowDeminiaturizedNotification] {
+                AXObserverAddNotification(observer, root, name as CFString, Unmanaged.passUnretained(self).toOpaque())
+            }
+            CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
+            observers.append(observer)
+            observing.insert(pid)
+        }
+    }
+
+    private func save() -> Bool {
+        do {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(journal).write(to: file, options: .atomic)
+            return true
+        } catch { NSSound.beep(); return false }
+    }
+
+    private func restore(_ desktop: Desktop, _ windows: [Window]) {
+        snapshot(desktop.id)
+        unregister(.toggleFloating)
+        cache = nil
+        expectedFocus = nil
+        focusWork?.cancel()
+        animation.cancel()
+        navigation(false)
+        layouts[desktop.id] = nil
+        lastSpace = nil
+        observe([])
+        for w in windows {
+            guard let frame = journal.original(for: w.record) else { continue }
+            if w.place(frame, on: desktop) { journal.forget(w.record) } else { NSSound.beep() }
+        }
+        _ = save()
+    }
+
+    private func run(_ command: Command?, retry: Int = 0, eventTime: Double? = nil) {
+        if command == .settings {
+            monitor.togglePanel()
+            return
+        }
+        if command == .quit { quit(); return }
+        defer { if command != nil { monitor.schedule(after: 0.12) } }
+        guard AXIsProcessTrusted(), let desktop = Desktop.current() else {
+            navigation(false)
+            if command != nil { NSSound.beep() }
+            return
+        }
+        if command == .toggleLayout {
+            run(layouts[desktop.id] == nil ? .tile : .restore)
+            return
+        }
+        if command == .tile || command == .restore {
+            guard let info = SpaceInfo.list().first(where: { $0.id == desktop.id }) else { return }
+            let mode: LayoutMode = command == .tile ? .tiling : .floating
+            if settings.modes[info.key] != mode && !write({ $0.modes[info.key] = mode }) { return }
+            if command == .tile { _ = register(Shortcut.floating) }
+        }
+        if command != .tile && command != .restore && layouts[desktop.id] == nil {
+            navigation(false)
+            lastSpace = nil
+            observe([])
+            return
+        }
+        if command == nil {
+            if NSEvent.pressedMouseButtons != 0 { enqueue(after: 24); return }
+            if animation.isRunning && Window.focusedID() == lastIDs.first { return }
+        }
+        if command == .restore { timer?.cancel(); restore(desktop, Window.scan(desktop, restoring: journal)); return }
+        var pending = false
+        let cached = eventTime == nil ? nil : cache?.refreshed(on: desktop)
+        var windows: [Window]
+        if let cached {
+            windows = cached
+            Performance.shared.hits += 1
+        } else {
+            cache = nil
+            windows = Window.scan(desktop) { pending = true }
+            if eventTime != nil { Performance.shared.scans += 1 }
+        }
+        if command == .toggleFloating {
+            guard let focused = Window.focusedID(), let w = windows.first(where: { $0.id == focused }) else { return }
+            if journal.exceptions?.contains(where: { $0.matches(w.record) }) == true {
+                journal.exceptions?.removeAll { $0.matches(w.record) }
+            } else {
+                if let original = journal.original(for: w.record) {
+                    guard w.place(original, on: desktop) else { NSSound.beep(); return }
+                    journal.forget(w.record)
+                }
+                journal.exceptions = (journal.exceptions ?? []).filter { $0.id != focused } + [w.record]
+            }
+            _ = save()
+            run(.tile)
+            return
+        }
+        windows.removeAll { w in journal.exceptions?.contains { $0.matches(w.record) } == true }
+        if command == .tile && windows.isEmpty && (!pending || retry >= 3) {
+            layouts[desktop.id] = Strip()
+            observe([])
+            navigation(false)
+        }
+        if command != nil || !pending { retries = retry }
+        if pending && retries < 3 {
+            retries += 1
+            let retry = retries
+            timer?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                guard let self, Desktop.current()?.id == desktop.id else { return }
+                if self.layouts[desktop.id] == nil && command == .tile {
+                    self.run(.tile, retry: retry)
+                } else { self.run(nil) }
+            }
+            timer = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
+        }
+        // Wait for AX to report the rest of a saved stack before pruning it.
+        if pending && retry < 3 && command == .tile && layouts[desktop.id] == nil
+            && journal.snapshots?[desktop.id] != nil { return }
+        let ids = windows.map(\.id)
+        guard let first = ids.first else { navigation(false); return }
+        let focused = Window.focusedID()
+        let eligible = focused.map { ids.contains($0) } ?? false
+        if !eligible && command != .tile {
+            navigation(false)
+            return
+        }
+        let front = focused.flatMap { ids.contains($0) ? $0 : nil } ?? first
+        if layouts[desktop.id] != nil && !navigation(eligible && ids.count > 1) { NSSound.beep(); return }
+        if command == nil {
+            if lastSpace == desktop.id && ids == lastIDs && lastIDs.first == front { return }
+        }
+        let returning = layouts[desktop.id] == nil
+        var recalled = returning ? journal.snapshots?[desktop.id]?.recall(windows.map(\.record)) : nil
+        if returning && journal.snapshots?[desktop.id] == nil && !journal.entries.isEmpty {
+            let sizes = Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0.minimum) })
+            recalled = journal.resume(windows.map(\.record), in: desktop.area, minimums: sizes)
+        }
+        var strip = layouts[desktop.id] ?? recalled ?? Strip()
+        let initial = layouts[desktop.id] == nil
+            ? windows.sorted { $0.record.frame.minX < $1.record.frame.minX }.map(\.id) : ids
+        var focus = recalled?.current ?? front
+        if cached == nil { strip.update(windows: initial, focused: focus) }
+        let gaps = settings.gaps
+        let area = gaps.container(desktop.area)
+        // Arrow-only navigation keeps its existing fast path.
+        lazy var minimums = Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0.minimum) })
+        if let command, command != .tile {
+            guard let next = strip.navigate(command, from: front, area: area,
+                                            minimums: cached == nil ? minimums : [:], gap: gaps.spacing) else { return }
+            focus = next
+        }
+        let oldOffset = strip.offset
+        let frames: [UInt32: CGRect]
+        if let prior = cache?.frames,
+           let shifted = strip.translating(prior, focus: focus, in: area, gap: gaps.spacing) {
+            frames = shifted
+        } else {
+            frames = strip.allFrames(in: area, minimums: minimums, focus: focus, gap: gaps.spacing)
+        }
+        let participants = windows.filter { frames[$0.id] != nil }
+        guard let selected = participants.first(where: { $0.id == focus }),
+              Desktop.current()?.id == desktop.id else { return }
+        guard navigation(eligible && ids.count > 1) else { NSSound.beep(); return }
+        // Back up every window before moving it, including the incoming and outgoing edges.
+        let before = journal
+        for w in participants { journal.remember(w.record) }
+        if journal.entries != before.entries && !save() {
+            journal = before
+            navigation(false)
+            return
+        }
+        if !pending && participants.count == windows.count {
+            let expiry = cache?.expires ?? (ProcessInfo.processInfo.systemUptime + 1.5)
+            cache = NavigationCache(desktop: desktop, windows: windows, expires: expiry, frames: frames)
+        }
+        layouts[desktop.id] = strip
+        snapshotTimer?.cancel()
+        let flush = DispatchWorkItem { [weak self] in self?.flushLayouts() }
+        snapshotTimer = flush
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: flush)
+        lastSpace = desktop.id
+        lastIDs = [focus] + ids.filter { $0 != focus }
+        observe(windows)
+        let travel = oldOffset - strip.offset
+        let animate = command != .tile && (travel != 0 || animation.isRunning)
+        let config = monitor.preferences
+        animation.apply(participants, frames: frames, desktop: desktop, travel: travel,
+                        style: animate ? config.motionStyle : .instant, speed: config.motionSpeed, eventTime: eventTime)
+        monitor.schedule()
+        guard eligible, Desktop.current()?.id == desktop.id else { return }
+        if command == nil && ids.first == focus { return }
+        if command != nil && focus != front {
+            expectedFocus = (focus, ProcessInfo.processInfo.systemUptime + 0.20)
+            if !selected.app.isActive { selected.app.activate() }
+            AXUIElementSetAttributeValue(selected.ax, kAXMainAttribute as CFString, kCFBooleanTrue)
+            AXUIElementSetAttributeValue(AXUIElementCreateApplication(selected.record.pid),
+                                         kAXFocusedWindowAttribute as CFString, selected.ax)
+        }
+        AXUIElementPerformAction(selected.ax, kAXRaiseAction as CFString)
+    }
+
+    private func quit() {
+        timer?.cancel()
+        if AXIsProcessTrusted(), let desktop = Desktop.current(), layouts[desktop.id] != nil {
+            restore(desktop, Window.scan(desktop, restoring: journal))
+        }
+        NSApp.terminate(nil)
+    }
+}

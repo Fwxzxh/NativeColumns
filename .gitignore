@@ -1,0 +1,8 @@
+.build/
+.test.log
+
+*.log
+.DS_Store
+.swiftpm/
+frames.json
+configuration.json
