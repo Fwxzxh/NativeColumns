@@ -1,0 +1,18 @@
+# Historial de NativeColumns
+
+## 0.15 · 2026-12-15
+
+- ⌥⇧Espacio guarda una referencia por ventana. Al volver a tiling recupera la posición entre vecinas, el ancho de columna, la proporción de altura y el desplazamiento cuando el espacio lo permite.
+- Al separar de nuevo una ventana se recuperan la posición y el tamaño que tenía en flotante.
+- El panel incluye General, Escritorios, Márgenes, Apariencia, Atajos y Permisos. General permite alternar la ventana enfocada. Márgenes incluye una vista previa.
+- Se añadieron cinco pruebas sobre restauración individual, incluidas ventanas separadas en distinto orden e identificadores reutilizados por otro proceso.
+
+## 0.14 · Base del repositorio
+
+La primera importación recoge el trabajo local previo. La etiqueta `v0.14` identifica esta base.
+
+- Escritorios nativos con modos persistentes y estado en la barra de menús. Caché de la distribución del escritorio completo y restauración de los marcos anteriores.
+- Columnas desplazables, pilas, proporciones, ancho completo, foco y atajos para agrupar o reordenar.
+- Interpolación, recuperación de animaciones interrumpidas y reutilización de geometría para navegación rápida. Se conservan los perfiles de [0.11](docs/navigation-profile-0.11.md) y [0.12](docs/navigation-profile-0.12.md).
+- Reglas de exclusión, tamaños mínimos, borde de foco y panel de permisos con icono arrastrable.
+- Márgenes editables, interfaz de comandos JSON y skill local para agentes.

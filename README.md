@@ -1,6 +1,26 @@
-# NativeColumns 0.14
+# NativeColumns 0.15
 
 Gestor experimental para macOS con un monitor y escritorios de Mission Control. El icono de la barra muestra columnas en tiling y dos ventanas superpuestas en flotante. Abre el panel desde el icono o con ⌃⌥,.
+
+[Historial](CHANGELOG.md) · [Trabajo pendiente](docs/ROADMAP.md) · [Guía técnica y pruebas](docs/DEVELOPMENT.md)
+
+## Primeros pasos
+
+Requiere macOS 14 o posterior y un monitor. Para compilar desde el repositorio, instala Xcode con Swift 6.2 o posterior y ejecuta los siguientes comandos.
+
+```sh
+swift test
+Scripts/package.sh
+open .build/NativeColumns.app
+```
+
+Para mantener una ruta estable, copia la app a `~/Applications` antes de concederle Accesibilidad. Ejecuta una sola copia a la vez. La skill usa esa ruta.
+
+## Separar una ventana
+
+Con el escritorio en tiling, enfoca una ventana y pulsa **⌥⇧Espacio**. Muévela y redimensiónala en modo flotante. Repite el atajo para devolverla a su columna. También puedes usar **General → Ventana en foco**. Al separarla de nuevo recupera su último marco flotante.
+
+La caché individual intenta recuperar la fila junto a las ventanas originales y conserva los cambios que hiciste en otras columnas. Si cerraste las compañeras de la pila, busca las columnas vecinas. El tamaño final depende del espacio disponible y de los mínimos de cada app.
 
 ## Escritorios y márgenes
 
@@ -73,7 +93,7 @@ El control de velocidad va de 0.5× a 1.5×. A 1×, un recorrido de 1274 puntos 
 
 El panel muestra el nombre y el título de la ventana enfocada sin guardarlos en el respaldo. Para verlos, activa Accesibilidad desde el botón Ajustes. La app no necesita permisos de grabación de pantalla ni monitorización de entrada. Tras una actualización con firma local, macOS puede volver a solicitar Accesibilidad.
 
-Pulsa «Ajustes…» y arrastra el icono de NativeColumns del apartado Accesibilidad a la lista de aplicaciones. Activa el interruptor y confirma en macOS. El icono comparte la URL del paquete de la app en ejecución.
+En Permisos, pulsa «Abrir Ajustes…» y arrastra el icono de NativeColumns del apartado Accesibilidad a la lista de aplicaciones. Activa el interruptor y confirma en macOS. El icono comparte la URL del paquete de la app en ejecución.
 
 «Verificar de nuevo» consulta el permiso y actualiza el foco. La hora indica la última comprobación manual, apertura del panel o cambio de permiso detectado.
 
@@ -115,4 +135,4 @@ Tras 1.2 segundos de inactividad de las flechas horizontales, la app reemplaza e
 
 ## Límites
 
-Solo admite un monitor y Spaces normales. Usa símbolos privados de SkyLight para la lectura y una API privada para asociar IDs con elementos de Accesibilidad. El sistema puede cambiar esas interfaces. La vista previa filtra por tamaño, capa y pertenencia al escritorio. La app exige además ventanas estándar movibles y redimensionables. Excluye paneles flotantes, diálogos, ventanas minimizadas y superficies compartidas entre escritorios. Algunas aplicaciones limitan el desplazamiento fuera del monitor. Las pilas, proporciones y el desplazamiento se mantienen en memoria hasta salir. Para recuperar las posiciones originales tras un cierre inesperado, usa ⌥⇧T en el escritorio correspondiente, aunque aparezca como libre. Los atajos se identifican por posición física del teclado estadounidense. Cuando las filas no caben por sus tamaños mínimos, solo se presenta la fila activa de esa columna y se puede navegar entre ellas con ⌥↑ y ⌥↓.
+Solo admite un monitor y Spaces normales. Usa símbolos privados de SkyLight para la lectura y una API privada para asociar IDs con elementos de Accesibilidad. El sistema puede cambiar esas interfaces. La vista previa filtra por tamaño, capa y pertenencia al escritorio. La app exige además ventanas estándar movibles y redimensionables. Excluye paneles flotantes, diálogos, ventanas minimizadas y superficies compartidas entre escritorios. Algunas aplicaciones limitan el desplazamiento fuera del monitor. La caché identifica ventanas abiertas por escritorio, ventana, proceso y fecha de inicio. Cerrar y volver a abrir una app cambia esa identidad. Para recuperar las posiciones originales tras un cierre inesperado, usa ⌥⇧T en el escritorio correspondiente, aunque aparezca como libre. Los atajos se identifican por posición física del teclado estadounidense. Cuando las filas no caben por sus tamaños mínimos, solo se presenta la fila activa de esa columna y se puede navegar entre ellas con ⌥↑ y ⌥↓.

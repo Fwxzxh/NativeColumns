@@ -1,0 +1,25 @@
+# Estado del proyecto
+
+El [historial](../CHANGELOG.md) enumera lo entregado. La prioridad es que el cambio de foco y de modo sea predecible en los escritorios nativos. Estas tareas son propuestas abiertas.
+
+## Fiabilidad
+
+- [ ] Probar cierres, minimización, ventanas ocultas y cambios rápidos entre Spaces mientras una ventana está separada. Verificar que ninguna ventana quede fuera de alcance.
+- [ ] Limpiar automáticamente las entradas de procesos terminados sin eliminar referencias de ventanas ocultas o de otros escritorios.
+- [ ] Probar la combinación de tamaños mínimos, pilas y márgenes extremos. Avisar cuando una app rechace su nuevo tamaño.
+- [ ] Detectar fallos al guardar y mostrar una explicación y una opción de recuperación en el panel.
+- [ ] Comparar latencia y uso de CPU con los perfiles anteriores en sesiones largas de cambios de foco.
+
+## Instalación y mantenimiento
+
+- [ ] Establecer una firma de desarrollo estable y comprobar la continuidad de Accesibilidad entre actualizaciones.
+- [ ] Automatizar compilación y pruebas en macOS al configurar un repositorio remoto.
+- [ ] Añadir pruebas de integración con ventanas de prueba y capturas reproducibles de las seis secciones.
+- [ ] Definir licencia y revisar atribuciones antes de distribuir una versión pública.
+
+## Funciones por evaluar
+
+- [ ] Definir el comportamiento al conectar o retirar un segundo monitor.
+- [ ] Permitir personalizar atajos y mostrar conflictos individuales.
+- [ ] Exponer apariencia y movimiento a través de la interfaz de comandos y la skill.
+- [ ] Evaluar reglas por aplicación y restauración tras reabrir apps sin confundir documentos distintos.
