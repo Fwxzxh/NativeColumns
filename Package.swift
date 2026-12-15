@@ -5,6 +5,7 @@ let package = Package(
     products: [.executable(name: "native-columns", targets: ["Preview"])],
     targets: [
         .target(name: "Columns"),
-        .executableTarget(name: "Preview", dependencies: ["Columns"]),
+        .target(name: "SpaceBridge"),
+        .executableTarget(name: "Preview", dependencies: ["Columns", "SpaceBridge"]),
         .testTarget(name: "ColumnsTests", dependencies: ["Columns"])
     ])

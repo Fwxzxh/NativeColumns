@@ -1,6 +1,7 @@
 import AppKit
 import Carbon.HIToolbox
 import Columns
+import SpaceBridge
 
 @MainActor
 final class Manager: NSObject, NSApplicationDelegate {
@@ -10,6 +11,11 @@ final class Manager: NSObject, NSApplicationDelegate {
         return false
     }
 
+    private var keyboard: KeyboardModel { monitor.preferences.keyboard }
+    private var sendKeys: [SpaceTarget: EventHotKeyRef] = [:]
+    private static let sendSignature: UInt32 = 0x4E435350
+    private var movingWindow = false
+    private var watchingKeys: Timer?
     private let animation = ScrollAnimation()
     private var cache: NavigationCache?
     private var focusWork: DispatchWorkItem?
@@ -78,6 +84,12 @@ final class Manager: NSObject, NSApplicationDelegate {
             catch { stop("No se pudo leer el respaldo de posiciones."); return }
         }
         guard registerKeys() else { stop("No se pudieron reservar los atajos. Comprueba si otra app los usa."); return }
+        keyboard.refresh = { [weak self] in self?.refreshKeyboard(force: true) }
+        keyboard.send = { [weak self] in self?.sendWindow($0) }
+        refreshKeyboard(force: true)
+        watchingKeys = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.refreshKeyboard(force: false) }
+        }
         let center = NSWorkspace.shared.notificationCenter
         center.addObserver(self, selector: #selector(spaceChanged), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
         center.addObserver(self, selector: #selector(focusChanged), name: NSWorkspace.didActivateApplicationNotification, object: nil)
@@ -98,6 +110,7 @@ final class Manager: NSObject, NSApplicationDelegate {
         monitor.permissionChanged = { [weak self] in
             self?.cache = nil
             self?.animation.cancel()
+            self?.updateSendKeys()
             self?.syncNavigation()
         }
         monitor.preferences.selectMode = { [weak self] in self?.selectMode($0,$1) }
@@ -128,9 +141,17 @@ final class Manager: NSObject, NSApplicationDelegate {
             var hot = EventHotKeyID()
             guard let context, let event,
                   GetEventParameter(event, EventParamName(kEventParamDirectObject), EventParamType(typeEventHotKeyID),
-                                    nil, MemoryLayout<EventHotKeyID>.size, nil, &hot) == noErr,
-                  let command = Command(rawValue: hot.id) else { return OSStatus(eventNotHandledErr) }
+                                    nil, MemoryLayout<EventHotKeyID>.size, nil, &hot) == noErr else { return OSStatus(eventNotHandledErr) }
             let manager = Unmanaged<Manager>.fromOpaque(context).takeUnretainedValue()
+            if hot.signature == Manager.sendSignature, let target = SpaceTarget(rawValue: Int(hot.id)) {
+                MainActor.assumeIsolated {
+                    guard manager.sendKeys[target] != nil else { return }
+                    manager.sendWindow(target)
+                }
+                return noErr
+            }
+            guard hot.signature == Manager.signature, let command = Command(rawValue: hot.id)
+            else { return OSStatus(eventNotHandledErr) }
             let received = ProcessInfo.processInfo.systemUptime
             let timestamp = received - max(0, GetCurrentEventTime() - GetEventTime(event))
             MainActor.assumeIsolated {
@@ -142,24 +163,26 @@ final class Manager: NSObject, NSApplicationDelegate {
             return noErr
         }, 1, &spec, Unmanaged.passUnretained(self).toOpaque(), nil)
         guard status == noErr else { return false }
-        return register(Shortcut.global)
+        for binding in Shortcut.global { _ = register([binding]) }
+        return true
     }
 
     private func register(_ bindings: [Shortcut]) -> Bool {
-        var added: [Command] = []
+        var ok = true
         for binding in bindings where keys[binding.command] == nil {
             var ref: EventHotKeyRef?
             let hot = EventHotKeyID(signature: Self.signature, id: binding.command.rawValue)
-            guard RegisterEventHotKey(UInt32(binding.code), binding.modifiers, hot,
-                                      GetApplicationEventTarget(), 0, &ref) == noErr,
-                  let ref else {
-                for command in added { unregister(command) }
-                return false
+            guard !keyboard.system.reserved.contains(binding.chord),
+                  RegisterEventHotKey(UInt32(binding.code), binding.modifiers, hot,
+                                      GetApplicationEventTarget(), 0, &ref) == noErr, let ref else {
+                if !keyboard.conflicts.contains(binding.command) { keyboard.conflicts.insert(binding.command) }
+                ok = false
+                continue
             }
+            keyboard.conflicts.remove(binding.command)
             keys[binding.command] = ref
-            added.append(binding.command)
         }
-        return true
+        return ok
     }
 
     private func unregister(_ command: Command) {
@@ -171,7 +194,7 @@ final class Manager: NSObject, NSApplicationDelegate {
         defer {
             let unavailable = enabled ? Shortcut.navigation.filter { keys[$0.command] == nil }.count : 0
             if monitor.preferences.unavailable != unavailable { monitor.preferences.unavailable = unavailable }
-            let ready = Shortcut.navigation.prefix(4).allSatisfy { keys[$0.command] != nil }
+            let ready = Shortcut.navigation.prefix(2).allSatisfy { keys[$0.command] != nil }
             if monitor.preferences.arrows != ready {
                 monitor.preferences.arrows = ready
                 monitor.schedule()
@@ -179,12 +202,27 @@ final class Manager: NSObject, NSApplicationDelegate {
         }
         if enabled {
             if keys.count == Command.allCases.count { return true }
-            guard register(Array(Shortcut.navigation.prefix(4))) else { return false }
-            for binding in Shortcut.navigation.dropFirst(4) { _ = register([binding]) }
+            _ = register(Shortcut.navigation)
             return true
         }
         for binding in Shortcut.navigation { unregister(binding.command) }
         return true
+    }
+
+    func checkSendKeys() -> Int {
+        let system = keyboard.system
+        guard system.verified && keyboard.supported else { return 0 }
+        var count = 0
+        for target in SpaceTarget.allCases where !system.reserved.contains(target.proposed) {
+            var ref: EventHotKeyRef?
+            let hot = EventHotKeyID(signature:Self.sendSignature,id:UInt32(target.rawValue))
+            if RegisterEventHotKey(UInt32(target.proposed.code),target.proposed.modifiers,hot,
+                                   GetApplicationEventTarget(),0,&ref) == noErr, let ref {
+                UnregisterEventHotKey(ref)
+                count += 1
+            }
+        }
+        return count
     }
 
     func checkFloatingKey() -> Bool { register(Shortcut.floating) }
@@ -328,6 +366,7 @@ final class Manager: NSObject, NSApplicationDelegate {
             return
         }
         if command == .quit { quit(); return }
+        guard !movingWindow else { return }
         defer { if command != nil { monitor.schedule(after: 0.12) } }
         guard AXIsProcessTrusted(), let desktop = Desktop.current() else {
             navigation(false)
@@ -505,5 +544,111 @@ final class Manager: NSObject, NSApplicationDelegate {
             restore(desktop, Window.scan(desktop, restoring: journal))
         }
         NSApp.terminate(nil)
+    }
+}
+
+extension Manager {
+    private func refreshKeyboard(force: Bool) {
+        let next = NativeKeys.read()
+        guard force || next != keyboard.system else { return }
+        let navigating = Shortcut.navigation.contains { keys[$0.command] != nil }
+        let floatingKey = keys[.toggleFloating] != nil || monitor.preferences.managed
+        keyboard.system = next
+        for key in Shortcut.all where next.reserved.contains(key.chord) { unregister(key.command) }
+        keyboard.conflicts = Set(Shortcut.all.filter { next.reserved.contains($0.chord) }.map(\.command))
+        _ = register(Shortcut.global)
+        if navigating { navigation(true) }
+        if floatingKey { _ = register(Shortcut.floating) }
+        updateSendKeys()
+    }
+
+    func updateSendKeys() {
+        let system = keyboard.system
+        let own = Set(Shortcut.all.map(\.chord))
+        var busy = Set<SpaceTarget>()
+        for target in SpaceTarget.allCases {
+            let chord = target.proposed
+            let collision = own.contains(chord) || system.reserved.contains(chord)
+            if collision { busy.insert(target) }
+            guard keyboard.supported, system.verified, keyboard.enabled.contains(target),
+                  !collision, AXIsProcessTrusted() else {
+                if let ref = sendKeys.removeValue(forKey:target) { UnregisterEventHotKey(ref) }
+                continue
+            }
+            if sendKeys[target] != nil { continue }
+            var ref: EventHotKeyRef?
+            let hot = EventHotKeyID(signature:Self.sendSignature,id:UInt32(target.rawValue))
+            if RegisterEventHotKey(UInt32(chord.code),chord.modifiers,hot,
+                                   GetApplicationEventTarget(),0,&ref) == noErr, let ref {
+                sendKeys[target] = ref
+            } else { busy.insert(target) }
+        }
+        keyboard.busy = busy
+    }
+
+    private func moveError(_ reason: String) {
+        keyboard.message = reason
+        NSSound.beep()
+    }
+
+    private func sendWindow(_ target: SpaceTarget) {
+        guard !movingWindow else { return }
+        let spaces = SpaceInfo.list()
+        guard AXIsProcessTrusted(), let desktop = Desktop.current(),
+              let destination = target.destination(in: spaces.map(\.id), current: desktop.id),
+              let info = spaces.first(where: { $0.id == destination }) else {
+            moveError("Elige otro escritorio disponible.")
+            return
+        }
+        guard NSEvent.pressedMouseButtons == 0, let focused = Window.focusedID(),
+              let window = Window.scan(desktop).first(where: { $0.id == focused }),
+              Desktop.currentID() == desktop.id, desktop.contains(focused),
+              Window.focusedID() == focused else {
+            moveError("Enfoca una ventana normal de este escritorio.")
+            return
+        }
+        animation.cancel()
+        cache = nil
+        timer?.cancel()
+        focusWork?.cancel()
+        expectedFocus = nil
+        movingWindow = true
+        keyboard.message = "Enviando al escritorio \(info.number)…"
+        guard NCRequestMove(focused, destination) else {
+            movingWindow = false
+            moveError("macOS rechazó el traslado.")
+            return
+        }
+        confirmMove(window, from: desktop, to: info, attempt: 0)
+    }
+
+    private func confirmMove(_ window: Window, from source: Desktop, to destination: SpaceInfo, attempt: Int) {
+        let target = Desktop(id: destination.id, area: source.area)
+        guard !window.app.isTerminated, target.contains(window.id) else {
+            if attempt < 12 && !window.app.isTerminated {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
+                    self?.confirmMove(window, from: source, to: destination, attempt: attempt + 1)
+                }
+            } else {
+                movingWindow = false
+                moveError("No se pudo confirmar el destino. Comprueba Mission Control.")
+                syncNavigation()
+            }
+            return
+        }
+        movingWindow = false
+        let record = window.record
+        journal.depart(record, to: destination.id, tiled: settings.modes[destination.key] == .tiling)
+        if var strip = layouts[source.id] {
+            let rest = strip.order.filter { $0 != record.id }
+            strip.update(windows:rest, focused:rest.first)
+            layouts[source.id] = strip
+            snapshot(source.id)
+        }
+        lastSpace = nil
+        _ = save()
+        keyboard.message = "Ventana enviada al escritorio \(destination.number)."
+        monitor.schedule()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { [weak self] in self?.syncNavigation() }
     }
 }

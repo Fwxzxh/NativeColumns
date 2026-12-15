@@ -64,3 +64,16 @@ extension Strip {
         heights[id] = source.heights[id]
     }
 }
+
+extension Journal {
+    public mutating func depart(_ window: SavedWindow, to destination: UInt64, tiled: Bool) {
+        let original = original(for: window)
+        forget(window)
+        exceptions?.removeAll { $0.matches(window) }
+        floatingLayouts?[window.id] = nil
+        if tiled, let original {
+            remember(SavedWindow(space:destination, id:window.id, pid:window.pid,
+                                 launch:window.launch, frame:original))
+        }
+    }
+}

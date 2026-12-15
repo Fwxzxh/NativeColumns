@@ -1,5 +1,11 @@
 # Historial de NativeColumns
 
+## 0.16 · 2026-12-15
+
+- Traslado de la ventana enfocada a un escritorio normal, con comprobación de pertenencia antes de actualizar la caché.
+- Nueva vista de atajos con combinaciones agrupadas por función, envíos opcionales y una sección de Mission Control de solo lectura.
+- Detección de conflictos con atajos reservados y controles individuales de envío. Los atajos ocupados se omiten de forma independiente.
+
 ## 0.15 · 2026-12-15
 
 - ⌥⇧Espacio guarda una referencia por ventana. Al volver a tiling recupera la posición entre vecinas, el ancho de columna, la proporción de altura y el desplazamiento cuando el espacio lo permite.

@@ -12,6 +12,8 @@ El paquete requiere Swift 6.2 o posterior, macOS 14 o posterior y las herramient
 | [Focus.swift](../Sources/Preview/Focus.swift) | Seguimiento del foco, borde e icono de estado. |
 | [SettingsView.swift](../Sources/Preview/SettingsView.swift) | Panel SwiftUI alojado en un NSPanel que no activa la app. |
 | [Configuration.swift](../Sources/Preview/Configuration.swift) | Preferencias por Space, validación de márgenes y comandos JSON. |
+| [Keyboard.swift](../Sources/Preview/Keyboard.swift) | Lee combinaciones del sistema y conserva las preferencias de envío en el dominio de la app. |
+| [SpaceBridge](../Sources/SpaceBridge/SpaceBridge.m) | Solicita el traslado mediante SkyLight. Manager comprueba el resultado frente al Space de destino. |
 | [Skill](../Skills/nativecolumns/SKILL.md) | Instrucciones para que agentes lean y editen los ajustes compatibles. |
 
 ## Estado local
@@ -31,3 +33,8 @@ Los datos de sesión, binarios, perfiles locales en bruto y registros quedan fue
 5. Separar ambas filas y devolverlas en orden inverso. Repetir tras reiniciar la app y tras cerrar una vecina.
 6. Alternar el foco rápidamente, probar Reducir movimiento y comprobar que el borde se oculta al flotar o quedarse una sola ventana.
 7. Verificar el panel con y sin permiso, con apariencia clara y oscura. Comprobar los márgenes con `--config show` y devolver los valores previos.
+
+
+## Prueba de integración de escritorios
+
+Usar una ventana temporal de una aplicación distinta a NativeColumns. Verificar que los atajos detectados en **Atajos → macOS** coincidan con Mission Control antes y después de la prueba. Enviar la ventana al siguiente escritorio y comprobar que el escritorio activo permanezca fijo. Visitar el destino con el atajo de macOS y enviarla de vuelta. Comprobar los límites del primer y último escritorio y desactivar un atajo opcional para confirmar que se libera. Evitar pruebas con documentos sin guardar.

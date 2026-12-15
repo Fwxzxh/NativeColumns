@@ -1,4 +1,4 @@
-# NativeColumns 0.15
+# NativeColumns 0.16
 
 Gestor experimental para macOS con un monitor y escritorios de Mission Control. El icono de la barra muestra columnas en tiling y dos ventanas superpuestas en flotante. Abre el panel desde el icono o con ⌃⌥,.
 
@@ -71,6 +71,18 @@ Abre `~/Applications/NativeColumns.app` y concede Accesibilidad en Ajustes del S
 
 Los atajos de navegación y tamaño se reservan solo en un escritorio gestionado con varias ventanas elegibles. Mientras estén reservados, sustituyen los atajos para saltar o seleccionar palabras. Al restaurar el escritorio se liberan. Los atajos de organización, restauración y salida son globales.
 
+## Enviar una ventana a otro escritorio
+
+Con una ventana normal enfocada, usa **⌃⌥⇧H** para enviarla al escritorio anterior o **⌃⌥⇧L** para enviarla al siguiente. La app solicita el traslado de esa ventana y comprueba su destino. El sistema sigue a cargo de los cambios de escritorio. Los extremos del recorrido no se conectan.
+
+Abre **Atajos** con el panel de configuración (⌃⌥,).
+
+- **NativeColumns** agrupa los atajos por función e indica las combinaciones ocupadas.
+- **Enviar ventana** permite pulsar un destino o activar su combinación. Los envíos a los escritorios 1–10 con ⌥⇧⌘1–0 empiezan desactivados. Los dos atajos de escritorio adyacente empiezan activos. Cada interruptor es independiente.
+- **macOS** muestra los atajos de navegación detectados en Mission Control en modo de solo lectura. El botón de actualización vuelve a comprobar las reservas. Si una combinación está ocupada, usa el botón del destino.
+
+El destino sigue el orden actual de los escritorios normales de Mission Control en el monitor. El modo del destino se aplica cuando se visita. El envío requiere Accesibilidad y una operación privada de SkyLight disponible en el sistema. Algunas versiones de macOS pueden rechazar la solicitud. Ante un error, consulta **Atajos → Enviar ventana** y comprueba la ubicación en Mission Control.
+
 ## Mover una ventana
 
 Con Ardia a la izquierda y Ghostty a la derecha, enfoca Ghostty y pulsa ⌥⇧← para colocarla debajo de Ardia. ⌥⇧↑ la mueve arriba. ⌥⇧→ la devuelve a su propia columna a la derecha. El foco acompaña a la ventana. Las pestañas internas de una aplicación no cambian.
@@ -135,4 +147,4 @@ Tras 1.2 segundos de inactividad de las flechas horizontales, la app reemplaza e
 
 ## Límites
 
-Solo admite un monitor y Spaces normales. Usa símbolos privados de SkyLight para la lectura y una API privada para asociar IDs con elementos de Accesibilidad. El sistema puede cambiar esas interfaces. La vista previa filtra por tamaño, capa y pertenencia al escritorio. La app exige además ventanas estándar movibles y redimensionables. Excluye paneles flotantes, diálogos, ventanas minimizadas y superficies compartidas entre escritorios. Algunas aplicaciones limitan el desplazamiento fuera del monitor. La caché identifica ventanas abiertas por escritorio, ventana, proceso y fecha de inicio. Cerrar y volver a abrir una app cambia esa identidad. Para recuperar las posiciones originales tras un cierre inesperado, usa ⌥⇧T en el escritorio correspondiente, aunque aparezca como libre. Los atajos se identifican por posición física del teclado estadounidense. Cuando las filas no caben por sus tamaños mínimos, solo se presenta la fila activa de esa columna y se puede navegar entre ellas con ⌥↑ y ⌥↓.
+Solo admite un monitor y Spaces normales. Usa símbolos privados de SkyLight para leer los Spaces y enviar ventanas, y una API privada para asociar IDs con elementos de Accesibilidad. El sistema puede cambiar esas interfaces. La vista previa filtra por tamaño, capa y pertenencia al escritorio. La app exige además ventanas estándar movibles y redimensionables. Excluye paneles flotantes, diálogos, ventanas minimizadas y superficies compartidas entre escritorios. Algunas aplicaciones limitan el desplazamiento fuera del monitor. La caché identifica ventanas abiertas por escritorio, ventana, proceso y fecha de inicio. Cerrar y volver a abrir una app cambia esa identidad. Para recuperar las posiciones originales tras un cierre inesperado, usa ⌥⇧T en el escritorio correspondiente, aunque aparezca como libre. Los atajos se identifican por posición física del teclado estadounidense. Cuando las filas no caben por sus tamaños mínimos, solo se presenta la fila activa de esa columna y se puede navegar entre ellas con ⌥↑ y ⌥↓.

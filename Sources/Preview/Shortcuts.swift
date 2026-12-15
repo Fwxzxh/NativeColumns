@@ -2,6 +2,8 @@ import Carbon.HIToolbox
 import Columns
 
 struct Shortcut {
+    var chord: KeyChord { KeyChord(code, modifiers) }
+    static var all: [Self] { global + floating + navigation }
     let command: Command
     let code: Int
     let modifiers: UInt32
@@ -46,4 +48,41 @@ struct Shortcut {
         Shortcut(.taller, kVK_ANSI_Equal, shift: true),
         Shortcut(.resetHeight, kVK_ANSI_R, control: true)
     ]
+}
+
+extension Shortcut {
+    var title: String {
+        switch command {
+        case .tile: "Organizar escritorio"
+        case .restore: "Restaurar escritorio"
+        case .toggleLayout: "Alternar tiling y flotante"
+        case .toggleFloating: "Alternar ventana flotante"
+        case .quit: "Salir de NativeColumns"
+        case .settings: "Mostrar u ocultar ajustes"
+        case .left: "Columna izquierda"
+        case .right: "Columna derecha"
+        case .up: "Fila superior"
+        case .down: "Fila inferior"
+        case .previous: "Volver al foco anterior"
+        case .firstColumn: "Primera columna"
+        case .lastColumn: "Última columna"
+        case .moveLeft: "Agrupar o separar a la izquierda"
+        case .moveRight: "Agrupar o separar a la derecha"
+        case .swapLeft: "Mover columna a la izquierda"
+        case .swapRight: "Mover columna a la derecha"
+        case .swapUp: "Subir fila"
+        case .swapDown: "Bajar fila"
+        case .groupLeft: "Apilar o separar a la izquierda"
+        case .groupRight: "Apilar o separar a la derecha"
+        case .smaller: "Ancho anterior · ⅓, ½, ⅔"
+        case .larger: "Ancho siguiente · ⅓, ½, ⅔"
+        case .shrink: "Reducir ancho un 5 %"
+        case .grow: "Aumentar ancho un 5 %"
+        case .shorter: "Reducir altura un 5 %"
+        case .taller: "Aumentar altura un 5 %"
+        case .resetHeight: "Igualar alturas"
+        case .balance: "Equilibrar columnas y filas"
+        case .fullWidth: "Alternar ancho completo"
+        }
+    }
 }

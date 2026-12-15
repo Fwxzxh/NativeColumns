@@ -17,6 +17,7 @@ enum Accent: String, CaseIterable {
 
 @MainActor
 final class Preferences: ObservableObject {
+    let keyboard = KeyboardModel()
     @Published var trusted = AXIsProcessTrusted()
     @Published var checkedAt = Date()
     var arrowStatus: String {

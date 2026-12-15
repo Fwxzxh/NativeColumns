@@ -34,7 +34,7 @@ struct SettingsView: View {
                     AppDragIcon { model.verifyAccess() }.frame(width: 34, height: 34)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("NativeColumns").font(.headline)
-                        Text("0.15").font(.caption).foregroundStyle(.secondary)
+                        Text("0.16").font(.caption).foregroundStyle(.secondary)
                     }
                 }.padding(.bottom, 18)
                 ForEach(SectionName.allCases, id: \.self) { page in
@@ -80,18 +80,22 @@ struct SettingsView: View {
                         .font(.callout).foregroundStyle(.secondary)
                     }
                 }
-                ScrollView {
-                    VStack(alignment: .leading, spacing: 14) {
-                        switch section {
-                        case .overview: overview
-                        case .spaces: SpaceControls(model: model)
-                        case .gaps: GapControls(model: model)
-                        case .style: appearance
-                        case .keys: shortcuts
-                        case .access: permissions
-                        }
-                    }.frame(maxWidth: .infinity, alignment: .leading).padding(1)
-                }.id(section)
+                if section == .keys {
+                    ShortcutView(model: model, keyboard: model.keyboard)
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 14) {
+                            switch section {
+                            case .overview: overview
+                            case .spaces: SpaceControls(model: model)
+                            case .gaps: GapControls(model: model)
+                            case .style: appearance
+                            case .keys: EmptyView()
+                            case .access: permissions
+                            }
+                        }.frame(maxWidth: .infinity, alignment: .leading).padding(1)
+                    }.id(section)
+                }
             }.padding(22).frame(maxWidth: .infinity)
         }.frame(width: 610, height: 480)
             .background(Color(nsColor: .windowBackgroundColor))
@@ -247,50 +251,6 @@ struct SettingsView: View {
         }
     }
 
-    @ViewBuilder private var shortcuts: some View {
-        SettingsGroup("Escritorio") {
-            key("Alternar modo", "⌥ ⇧ L")
-            key("Alternar ventana flotante", "⌥ ⇧ Espacio")
-            key("Organizar / restaurar", "⌥ T  /  ⌥ ⇧ T")
-            key("Mostrar u ocultar ajustes", "⌃ ⌥ ,")
-            key("Salir", "⌃ ⌥ Q")
-        }
-        SettingsGroup("Columnas y ventanas") {
-            key("Foco anterior", "⌥ Tab")
-            key("Primera / última columna", "⌥ Inicio / Fin")
-            key("Cambiar el foco", "⌥ ← ↑ ↓ →")
-            key("Agrupar / separar", "⌥ ⇧ ←  /  →")
-            key("Reordenar filas", "⌥ ⇧ ↑  /  ↓")
-            key("Mover columna completa", "⌃ ⌥ ⇧ ←  /  →")
-            Text(
-                "Si está sola, la ventana pasa al pie de la columna vecina. Si ya está apilada, sale hacia el lado elegido. También puedes usar ⌥[ y ⌥]."
-            )
-            .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            Text("Si no hay altura suficiente, ⌥⇧← y ⌥⇧→ intercambian las columnas.")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-
-        }
-        SettingsGroup("Tamaños") {
-            key("Ancho · ⅓, ½, ⅔", "⌥ ,  /  .")
-            key("Ajustar ancho · 5 %", "⌥ −  /  =")
-            key("Ajustar altura · 5 %", "⇧ ⌥ −  /  =")
-            key("Igualar alturas", "⌃ ⌥ R")
-            key("Ancho completo", "⇧ ⌥ F")
-            key("Equilibrar todo", "⇧ ⌥ B")
-            if model.unavailable > 0 {
-                Text("Atajos ocupados: \(model.unavailable)").foregroundStyle(.orange)
-            }
-
-        }
-    }
-
-    private func key(_ action: String, _ keys: String) -> some View {
-        HStack {
-            Text(action).foregroundStyle(.secondary)
-            Spacer()
-            Text(keys).font(.system(size: 12, weight: .medium, design: .rounded))
-        }.font(.callout)
-    }
 }
 
 private struct SettingsGroup<Content: View>: View {
@@ -387,5 +347,173 @@ struct GapControls: View {
             row("Entre ventanas", "inner", g.inner)
             Button("Restablecer a 12 pt") { model.updateGaps?(Gaps()) }
         }
+    }
+}
+
+private struct KeyCaps: View {
+    let chord: KeyChord
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(Array(chord.labels.enumerated()), id: \.offset) { _, label in
+                Text(label).font(.system(size: label.count == 1 ? 13 : 11, weight: .medium, design: .rounded))
+                    .padding(.horizontal, 4).frame(minWidth: 23, minHeight: 22)
+                    .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 5))
+                    .overlay(RoundedRectangle(cornerRadius: 5).strokeBorder(.secondary.opacity(0.3)))
+                    .shadow(color: .black.opacity(0.09), radius: 0, y: 1)
+            }
+        }.fixedSize().accessibilityElement(children: .ignore)
+            .accessibilityLabel(chord.labels.joined(separator: " + "))
+    }
+}
+
+private struct ShortcutView: View {
+    @ObservedObject var model: Preferences
+    @ObservedObject var keyboard: KeyboardModel
+    enum Page: String, CaseIterable {
+        case app = "NativeColumns"
+        case send = "Enviar ventana"
+        case system = "macOS"
+    }
+    @State private var page = Page.app
+    @State private var category = 0
+    private let groups = ["General", "Foco", "Organizar", "Tamaños"]
+    private var shortcuts: [Shortcut] {
+        switch category {
+        case 0: Shortcut.global + Shortcut.floating
+        case 1:
+            Shortcut.navigation.filter {
+                [.left, .right, .up, .down, .previous, .firstColumn, .lastColumn].contains($0.command)
+            }
+        case 2:
+            Shortcut.navigation.filter {
+                [.moveLeft, .moveRight, .swapLeft, .swapRight, .swapUp, .swapDown, .groupLeft, .groupRight]
+                    .contains($0.command)
+            }
+        default:
+            Shortcut.navigation.filter {
+                [.smaller, .larger, .shrink, .grow, .balance, .fullWidth, .shorter, .taller, .resetHeight]
+                    .contains($0.command)
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Picker("Origen", selection: $page) {
+                    ForEach(Page.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                }.labelsHidden().pickerStyle(.segmented)
+                Spacer()
+                Button {
+                    keyboard.refresh?()
+                } label: {
+                    Image(systemName: "arrow.clockwise")
+                }
+                .help("Volver a verificar los atajos").accessibilityLabel("Verificar atajos")
+            }
+            if page == .app {
+                HStack(spacing: 12) {
+                    ForEach(groups.indices, id: \.self) { i in
+                        Button(groups[i]) { category = i }
+                            .buttonStyle(.plain).font(.callout.weight(.medium))
+                            .foregroundStyle(category == i ? Color.accentColor : Color.secondary)
+                            .accessibilityAddTraits(category == i ? .isSelected : [])
+                    }
+                }
+                if !keyboard.conflicts.isEmpty {
+                    Label("Atajos ocupados · \(keyboard.conflicts.count)", systemImage: "exclamationmark.triangle")
+                        .font(.caption).foregroundStyle(.orange)
+                }
+            } else if page == .system {
+                Label("Mission Control · Solo lectura", systemImage: "lock")
+                    .font(.headline)
+                Text(
+                    "macOS controla la navegación. Aquí aparecen las combinaciones detectadas en Ajustes del Sistema."
+                )
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            } else {
+                Text("Envía la ventana en foco sin cambiar de escritorio. Activa los atajos que quieras usar.")
+                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if !model.trusted || !keyboard.supported || !keyboard.system.verified {
+                    Text(
+                        !model.trusted
+                            ? "Activa Accesibilidad en Permisos."
+                            : !keyboard.supported
+                                ? "Traslado no disponible en este macOS."
+                                : "No se pudieron verificar los atajos del sistema."
+                    )
+                    .foregroundStyle(.orange).font(.caption)
+                } else if !keyboard.message.isEmpty {
+                    Text(keyboard.message).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    if page == .app {
+                        ForEach(shortcuts, id: \.command) { item in
+                            HStack {
+                                Text(item.title)
+                                Spacer()
+                                if keyboard.conflicts.contains(item.command) {
+                                    Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange).help(
+                                        "Combinación ocupada")
+                                }
+                                KeyCaps(chord: item.chord)
+                            }.frame(minHeight: 38)
+                            Divider()
+                        }
+                        Text(
+                            category == 0
+                                ? "La ventana solo se puede separar en un escritorio con tiling."
+                                : model.arrowStatus
+                        )
+                        .font(.caption).foregroundStyle(.secondary).padding(.top, 10)
+                    } else {
+                        ForEach(SpaceTarget.allCases, id: \.self) { target in
+                            HStack(spacing: 6) {
+                                if page == .system {
+                                    Text(target.name)
+                                    Spacer()
+                                    if let chord = keyboard.system.spaces[target] {
+                                        KeyCaps(chord: chord)
+                                    } else {
+                                        Text("Sin detectar").foregroundStyle(.secondary).font(.caption)
+                                    }
+                                } else {
+                                    Button(target.name) { keyboard.send?(target) }
+                                        .buttonStyle(.link).help("Enviar la ventana en foco")
+                                        .disabled(
+                                            !model.trusted || !keyboard.supported
+                                                || target.destination(
+                                                    in: model.spaces.map(\.id),
+                                                    current: model.spaces.first(where: { $0.current })?.id ?? 0)
+                                                    == nil
+                                        )
+                                    Spacer()
+                                    if keyboard.busy.contains(target) {
+                                        Text("Ocupado").foregroundStyle(.orange).font(.caption)
+                                    }
+                                    KeyCaps(chord: target.proposed)
+                                    Toggle(
+                                        target.name,
+                                        isOn: Binding(
+                                            get: { keyboard.enabled.contains(target) },
+                                            set: { keyboard.toggle(target, $0) }
+                                        )
+                                    ).labelsHidden().toggleStyle(.switch).controlSize(.small)
+                                        .disabled(
+                                            !keyboard.enabled.contains(target)
+                                                && (keyboard.busy.contains(target) || !keyboard.system.verified
+                                                    || !keyboard.supported)
+                                        )
+                                }
+                            }.frame(minHeight: 37)
+                            Divider()
+                        }
+                    }
+                }.padding(.horizontal, 12).padding(.vertical, 5)
+                    .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 10))
+            }.id("\(page.rawValue)-\(category)")
+        }.onAppear { keyboard.refresh?() }
     }
 }
