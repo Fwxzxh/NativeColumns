@@ -366,17 +366,29 @@ final class Manager: NSObject, NSApplicationDelegate {
             if eventTime != nil { Performance.shared.scans += 1 }
         }
         if command == .toggleFloating {
-            guard let focused = Window.focusedID(), let w = windows.first(where: { $0.id == focused }) else { return }
+            guard let focused = Window.focusedID(), let w = windows.first(where: { $0.id == focused }),
+                  let layout = layouts[desktop.id], Desktop.current()?.id == desktop.id else { return }
+            animation.cancel()
+            cache = nil
+            let saved = journal
+            let live = windows.map(\.record)
             if journal.exceptions?.contains(where: { $0.matches(w.record) }) == true {
-                journal.exceptions?.removeAll { $0.matches(w.record) }
+                let next = journal.reattach(w.record, to: layout, live: live)
+                journal.remember(w.record)
+                journal.capture(next, in: desktop.id)
+                guard save() else { journal = saved; return }
+                layouts[desktop.id] = next
             } else {
-                if let original = journal.original(for: w.record) {
-                    guard w.place(original, on: desktop) else { NSSound.beep(); return }
-                    journal.forget(w.record)
+                let original = journal.original(for: w.record)
+                journal.detach(w.record, from: layout, live: live)
+                guard save() else { journal = saved; return }
+                if let original, !w.place(original, on: desktop) {
+                    journal = saved
+                    _ = save()
+                    NSSound.beep()
+                    return
                 }
-                journal.exceptions = (journal.exceptions ?? []).filter { $0.id != focused } + [w.record]
             }
-            _ = save()
             run(.tile)
             return
         }
