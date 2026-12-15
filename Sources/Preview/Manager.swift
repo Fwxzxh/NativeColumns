@@ -88,6 +88,7 @@ final class Manager: NSObject, NSApplicationDelegate {
         animation.stateChanged = { [weak self] moving in self?.monitor.setScrolling(moving) }
         monitor.layout = { [weak self] space in self?.layouts[space] }
         monitor.preferences.quit = { [weak self] in self?.quit() }
+        monitor.preferences.toggleWindow = { [weak self] in self?.run(.toggleFloating) }
         monitor.preferences.toggle = { [weak self] in
             guard let self, let desktop = Desktop.current() else { return }
             self.run(self.layouts[desktop.id] == nil ? .tile : .restore)
