@@ -5,15 +5,13 @@ extension Journal {
     public mutating func detach(_ window: SavedWindow, from layout: Strip, live: [SavedWindow]) {
         let space = window.space
         var reference = layout
-        let old = floatingLayouts?[space]?.recall(live)
-        if let old {
-            for id in old.order where exceptions?.contains(where: { $0.id == id && $0.space == space }) == true {
-                reference.insertMissing(id, from: old)
-            }
+        for record in exceptions ?? [] where record.space == space {
+            guard let old = floatingLayouts?[record.id]?.survivingLayout(live) else { continue }
+            reference.insertMissing(record.id, from: old)
         }
         let snapshot = LayoutSnapshot(reference, members: live)
         if floatingLayouts == nil { floatingLayouts = [:] }
-        floatingLayouts?[space] = snapshot
+        floatingLayouts?[window.id] = snapshot
         var records = exceptions ?? []
         records.removeAll { $0.id == window.id }
         records.append(window)
@@ -25,12 +23,11 @@ extension Journal {
         guard exceptions?.contains(where: { $0.matches(window) }) == true else { return layout }
         exceptions?.removeAll { $0.matches(window) }
         var result = layout
-        let space = window.space
-        if let reference = floatingLayouts?[space]?.recall(live) {
+        if let reference = floatingLayouts?[window.id]?.survivingLayout(live) {
             result.insertMissing(window.id, from: reference)
             result.offset = reference.offset
         }
-        if exceptions?.contains(where: { $0.space == space }) != true { floatingLayouts?[space] = nil }
+        floatingLayouts?[window.id] = nil
         return result
     }
 }

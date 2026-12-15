@@ -47,13 +47,19 @@ public struct LayoutSnapshot: Codable {
         self.members = members.filter { layout.order.contains($0.id) }
     }
 
-    public func recall(_ live: [SavedWindow]) -> Strip? {
+    func survivingLayout(_ live: [SavedWindow]) -> Strip? {
         let survivors = live.filter { w in members.contains { $0.matches(w) } }.map(\.id)
         guard !survivors.isEmpty else { return nil }
         var result = strip
         // Drop stale identities before admitting newly opened windows, even for reused IDs.
         let focus = strip.current.flatMap { survivors.contains($0) ? $0 : nil } ?? survivors.first
         result.update(windows: survivors, focused: focus)
+        return result
+    }
+
+    public func recall(_ live: [SavedWindow]) -> Strip? {
+        guard var result = survivingLayout(live) else { return nil }
+        let focus = result.current
         result.update(windows: live.map(\.id), focused: focus)
         return result
     }

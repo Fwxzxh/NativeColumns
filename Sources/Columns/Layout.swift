@@ -42,7 +42,7 @@ public struct SavedWindow: Codable, Equatable, Sendable {
 
 public struct Journal: Codable {
     public var snapshots: [UInt64: LayoutSnapshot]?
-    var floatingLayouts: [UInt64: LayoutSnapshot]?
+    var floatingLayouts: [UInt32: LayoutSnapshot]?
     public var exceptions: [SavedWindow]?
     public private(set) var entries: [SavedWindow] = []
     public init() {}
