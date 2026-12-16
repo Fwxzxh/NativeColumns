@@ -3,6 +3,15 @@ import QuartzCore
 
 public enum MotionStyle: String, CaseIterable, Sendable {
     case native = "Nativo", spring = "Spring", smooth = "Suave", instant = "Instantáneo"
+
+    public var layerCurve: CAMediaTimingFunction? {
+        switch self {
+        case .native: return CAMediaTimingFunction(name: .default)
+        case .smooth: return CAMediaTimingFunction(name: .easeInEaseOut)
+        case .spring: return CAMediaTimingFunction(controlPoints: 0.18, 0.85, 0.24, 1)
+        case .instant: return nil
+        }
+    }
 }
 
 public struct Timing: Sendable {

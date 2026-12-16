@@ -27,13 +27,7 @@ final class OutlineView: NSView {
 
     func animate(_ effect: FocusEntrance.Effect, style: MotionStyle, accent: NSColor) {
         cancelEntrance()
-        let curve: CAMediaTimingFunction
-        switch style {
-        case .native: curve = CAMediaTimingFunction(name: .default)
-        case .smooth: curve = CAMediaTimingFunction(name: .easeInEaseOut)
-        case .spring: curve = CAMediaTimingFunction(controlPoints: 0.18, 0.85, 0.24, 1)
-        case .instant: return
-        }
+        guard let curve = style.layerCurve else { return }
 
         for i in rings.indices where !clips[i].isHidden {
             let ring = rings[i]

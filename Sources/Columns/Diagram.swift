@@ -12,6 +12,7 @@ public struct Diagram: Equatable, Sendable {
         let heights: [CGFloat]
         let visible: Range<CGFloat>?
     }
+    let screenAspect: CGFloat
     let stacks: [Stack]
     public var count: Int { stacks.count }
     public var ids: [UInt32] { stacks.flatMap(\.ids) }
@@ -44,14 +45,28 @@ public struct Diagram: Equatable, Sendable {
         return start..<min(start + limit, count)
     }
 
+    private var aspect: CGFloat {
+        screenAspect * stacks.reduce(0) { $0 + $1.width }
+    }
+
+    public var previewWidth: CGFloat { min(368, max(300, (160 * aspect).rounded())) }
+
     public var previewSize: CGSize {
-        CGSize(width: max(448, 76 * count), height: max(156, 36 * (stacks.map { $0.ids.count }.max() ?? 0)))
+        let width = max(previewWidth, CGFloat(64 * count))
+        let height = min(178, max(132, (width / max(1, aspect)).rounded()))
+        let rows = stacks.map { $0.ids.count }.max() ?? 0
+        return CGSize(width: width, height: max(height, CGFloat(36 * rows)))
     }
 
     public var barWidth: CGFloat {
-        guard count > 1 else { return 28 }
-        // Each half-width column uses 24 pt. Shifting focus never changes the item width.
-        return min(112, max(48, CGFloat(count) * 16, (stacks.reduce(0) { $0 + $1.width } * 48).rounded()))
+        min(64, max(24, CGFloat(count) * 8, (16 * aspect).rounded()))
+    }
+
+    // Scrolling changes the viewport marker, but not the layout.
+    public func sameLayout(as other: Diagram) -> Bool {
+        count == other.count && zip(stacks, other.stacks).allSatisfy {
+            $0.ids == $1.ids && $0.width == $1.width && $0.heights == $1.heights
+        }
     }
 
     public func cells(size: CGSize, compact: Bool, focus: UInt32?) -> [DiagramCell] {
@@ -60,7 +75,7 @@ public struct Diagram: Equatable, Sendable {
         let limit = size.width <= 22 ? 3 : 8
         let visible = compact ? around(selected, count: count, limit: limit) : stacks.indices
         let xs = edges(
-            stacks[visible].map(\.width), length: size.width, minimum: compact ? min(8, size.width / 4) : 42)
+            stacks[visible].map(\.width), length: size.width, minimum: compact ? min(6, size.width / 4) : 42)
         var output: [DiagramCell] = []
         for (x, index) in visible.enumerated() {
             let stack = stacks[index]
@@ -98,7 +113,9 @@ public struct Diagram: Equatable, Sendable {
 extension Strip {
     public func diagram(frames: [UInt32: CGRect] = [:], viewport: CGRect? = nil) -> Diagram {
         let reference = viewport?.width ?? frames.values.map(\.width).max() ?? 1
+        let aspect = viewport.flatMap { $0.height > 0 && $0.width > 0 ? $0.width / $0.height : nil }
         return Diagram(
+            screenAspect: aspect ?? 16.0 / 9,
             stacks: columns.map { column in
                 let frame = column.ids.lazy.compactMap { frames[$0] }.first
                 let measured = column.ids.compactMap { frames[$0]?.height }

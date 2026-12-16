@@ -30,6 +30,31 @@ final class FocusMonitor: NSObject {
 
     private let controls = ControlPanel()
     private var glyph: MenuGlyph?
+    private var glyphSpace: SpaceInfo?
+
+    private func transition(_ button: NSStatusBarButton, to next: MenuGlyph, space: SpaceInfo?) {
+        guard let layer = button.layer else { return }
+        let key = "menuSwitch"
+        layer.removeAnimation(forKey: key)
+        guard let glyph, glyph.trusted, next.trusted, glyph.available, next.available,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+              let curve = preferences.motionStyle.layerCurve else { return }
+
+        let change = CATransition()
+        if let previous = glyphSpace, let space, previous.id != space.id {
+            change.type = .push
+            change.subtype = previous.number < space.number ? .fromRight : .fromLeft
+        } else {
+            let same = glyph.diagram.map { old in next.diagram.map { old.sameLayout(as: $0) } ?? false }
+                ?? (next.diagram == nil)
+            guard !same else { return }
+            change.type = .fade
+        }
+        change.duration = Timing(style: preferences.motionStyle, speed: preferences.motionSpeed,
+                                 distance: button.bounds.width).duration
+        change.timingFunction = curve
+        layer.add(change, forKey: key)
+    }
     var frames: (UInt64) -> [UInt32:CGRect] = { _ in [:] }
     var quickCommand: ((Command) -> Void)?
     var jump: ((SavedWindow) -> Void)?
@@ -86,6 +111,7 @@ final class FocusMonitor: NSObject {
     func start() {
         status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = status?.button {
+            button.wantsLayer = true
             button.target = self
             button.action = #selector(menuClick(_:))
             button.sendAction(on:[.leftMouseUp,.rightMouseUp])
@@ -205,11 +231,13 @@ final class FocusMonitor: NSObject {
                 let number = preferences.showSpaceNumber ? current.map { " \($0.number)" } ?? "" : ""
                 let next = MenuGlyph(diagram:desktop.flatMap { strip?.diagram(frames:frames($0.id), viewport:preferences.config.gaps.box($0.area)) },
                                      focus:focusedID, trusted:trusted, available:desktop != nil, compact:preferences.compactBar)
-                if next != glyph {
+                if next != glyph || glyphSpace?.id != current?.id || button.title != number {
+                    transition(button, to: next, space: current)
                     if controls.isVisible { controls.dismiss() }
                     button.image = next.image()
                     glyph = next
                 }
+                glyphSpace = current
                 if button.title != number { button.title = number }
                 let tip = label + panelTitle + "\nClic derecho para configurar · ⌥ clic para alternar modo"
                 if button.toolTip != tip {

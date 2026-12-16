@@ -52,12 +52,12 @@ import Testing
         3: CGRect(x: 1000, y: 0, width: 500, height: 700),
     ]
     let diagram = strip.diagram(frames: frames, viewport: screen)
-    #expect(diagram.barWidth == 96)
+    #expect(diagram.barWidth == 46)
     let cells = diagram.cells(size: CGSize(width: diagram.barWidth, height: 16), compact: true, focus: 2)
-    #expect(cells.map(\.rect.width) == [48, 24, 24])
-    #expect(diagram.viewport(in: cells) == 24..<72)
+    #expect(cells.map(\.rect.width) == [23, 11.5, 11.5])
+    #expect(diagram.viewport(in: cells) == 11.5..<34.5)
     let preview = diagram.cells(size: diagram.previewSize, compact: false, focus: 2)
-    #expect(diagram.viewport(in: preview) == 112..<336)
+    #expect(diagram.viewport(in: preview) == 92..<276)
     #expect(preview[0].rect.width == 2 * preview[1].rect.width)
 }
 
@@ -65,10 +65,27 @@ import Testing
     var strip = Strip()
     strip.update(windows: Array(1...12), focused: 11)
     let map = strip.diagram()
-    #expect(map.barWidth == 112)
+    #expect(map.barWidth == 64)
     let cells = map.cells(size: CGSize(width: map.barWidth, height: 16), compact: true, focus: 11)
     #expect(cells.count == 8)
     #expect(cells.contains { $0.id == 11 })
     #expect(map.viewport(in: cells) == nil)
     #expect(map.cells(size: CGSize(width: 22, height: 16), compact: true, focus: 11).count == 3)
+}
+
+@Test func menuScalesWithScreenAndIgnoresScrollForLayoutChanges() {
+    var strip = Strip()
+    strip.update(windows: [1, 2], focused: 1)
+    let screen = CGRect(x: 0, y: 0, width: 1800, height: 900)
+    let frames: [UInt32: CGRect] = [1: screen, 2: screen.offsetBy(dx: 1800, dy: 0)]
+    let map = strip.diagram(frames: frames, viewport: screen)
+    let shifted = strip.diagram(frames: frames, viewport: screen.offsetBy(dx: 1800, dy: 0))
+    #expect(map != shifted)
+    #expect(map.sameLayout(as: shifted))
+    #expect(shifted.barWidth == map.barWidth)
+    #expect(map.barWidth == 64)
+    let half = strip.diagram(frames: frames.mapValues { $0.insetBy(dx: 450, dy: 0) }, viewport: screen)
+    #expect(!map.sameLayout(as: half))
+    #expect(half.barWidth == 32)
+    #expect(half.previewSize == CGSize(width: 320, height: 160))
 }

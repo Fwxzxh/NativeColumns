@@ -1,5 +1,10 @@
 # Historial de NativeColumns
 
+## 0.21 · 2026-12-15
+
+- El indicador adaptable mide de 24 a 64 pt según las proporciones de la distribución y la pantalla. El panel mide de 332 a 400 pt.
+- El indicador se desliza al cambiar de escritorio y hace un fundido al cambiar de distribución. Respeta el estilo, la velocidad y Reducir movimiento.
+
 ## 0.20 · 2026-12-15
 
 - Indicador de ancho adaptable con hasta ocho columnas y una línea que marca la porción visible del escritorio. Se conserva la opción compacta.

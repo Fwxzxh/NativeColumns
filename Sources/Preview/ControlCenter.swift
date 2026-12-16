@@ -157,7 +157,7 @@ struct ControlView: View {
                 Spacer()
                 Button("Salir") { perform(.command(.quit)) }.help("⌃⌥Q")
             }.controlSize(.small)
-        }.padding(16).frame(width: tiled && trusted ? 480 : 332)
+        }.padding(16).frame(width: trusted && available ? (diagram?.previewWidth ?? 300) + 32 : 332)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
             .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.quaternary))
             .fixedSize(horizontal: false, vertical: true)
@@ -169,7 +169,7 @@ struct ControlView: View {
         return VStack(spacing: 8) {
             let selected = cells.first { $0.id == focus }?.rect ?? .zero
             let anchor = UnitPoint(
-                x: min(1, max(0, (selected.midX - 224) / max(1, size.width - 448))),
+                x: min(1, max(0, (selected.midX - map.previewWidth / 2) / max(1, size.width - map.previewWidth))),
                 y: min(1, max(0, (selected.midY - 89) / max(1, size.height - 178))))
             ScrollView([.horizontal, .vertical], showsIndicators: false) {
                 ZStack(alignment: .topLeading) {
