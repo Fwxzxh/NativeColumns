@@ -10,43 +10,63 @@ public struct Diagram: Equatable, Sendable {
         let ids: [UInt32]
         let width: CGFloat
         let heights: [CGFloat]
+        let visible: Range<CGFloat>?
     }
     let stacks: [Stack]
     public var count: Int { stacks.count }
     public var ids: [UInt32] { stacks.flatMap(\.ids) }
 
-    // Reserve a minimum hit area first, then distribute the remaining space by weight.
+    // Only pin cells that would be too small. Leave all other ratios intact.
     private func edges(_ weights: [CGFloat], length: CGFloat, minimum: CGFloat) -> [CGFloat] {
-        let sum = weights.reduce(0, +)
-        var edges: [CGFloat] = [0]
-        guard !weights.isEmpty, sum > 0 else { return edges }
+        guard !weights.isEmpty else { return [0] }
         let floor = min(minimum, length / CGFloat(weights.count))
-        let remaining = length - floor * CGFloat(weights.count)
-        for value in weights { edges.append(edges.last! + floor + remaining * value / sum) }
-        edges[weights.count] = length
-        return edges
+        var lengths = Array(repeating: floor, count: weights.count)
+        var pending = Array(weights.indices)
+        var space = length
+        var total = weights.reduce(0, +)
+        while let smallest = pending.min(by: { weights[$0] < weights[$1] }), total > 0 {
+            if space * weights[smallest] / total >= floor {
+                for i in pending { lengths[i] = space * weights[i] / total }
+                break
+            }
+            space -= floor
+            total -= weights[smallest]
+            pending.removeAll { $0 == smallest }
+        }
+        var result: [CGFloat] = [0]
+        for value in lengths { result.append(result.last! + value) }
+        result[weights.count] = length
+        return result
     }
 
-    private func around(_ index: Int?, count: Int) -> Range<Int> {
-        let start = max(0, min((index ?? 0) - 1, count - 3))
-        return start..<min(start + 3, count)
+    private func around(_ index: Int?, count: Int, limit: Int) -> Range<Int> {
+        let start = max(0, min((index ?? 0) - limit / 2, count - limit))
+        return start..<min(start + limit, count)
     }
 
     public var previewSize: CGSize {
-        CGSize(width: max(296, 70 * count), height: max(132, 36 * (stacks.map { $0.ids.count }.max() ?? 0)))
+        CGSize(width: max(448, 76 * count), height: max(156, 36 * (stacks.map { $0.ids.count }.max() ?? 0)))
+    }
+
+    public var barWidth: CGFloat {
+        guard count > 1 else { return 28 }
+        // Each half-width column uses 24 pt. Shifting focus never changes the item width.
+        return min(112, max(48, CGFloat(count) * 16, (stacks.reduce(0) { $0 + $1.width } * 48).rounded()))
     }
 
     public func cells(size: CGSize, compact: Bool, focus: UInt32?) -> [DiagramCell] {
         guard size.width > 0, size.height > 0 else { return [] }
         let selected = stacks.firstIndex { stack in focus.map(stack.ids.contains) ?? false }
-        let visible = compact ? around(selected, count: count) : stacks.indices
-        let xs = edges(stacks[visible].map(\.width), length: size.width, minimum: compact ? 3 : 38)
+        let limit = size.width <= 22 ? 3 : 8
+        let visible = compact ? around(selected, count: count, limit: limit) : stacks.indices
+        let xs = edges(
+            stacks[visible].map(\.width), length: size.width, minimum: compact ? min(8, size.width / 4) : 42)
         var output: [DiagramCell] = []
         for (x, index) in visible.enumerated() {
             let stack = stacks[index]
             let row = focus.flatMap { stack.ids.firstIndex(of: $0) }
-            let rows = compact ? around(row, count: stack.ids.count) : stack.ids.indices
-            let ys = edges(Array(stack.heights[rows]), length: size.height, minimum: compact ? 3 : 25)
+            let rows = compact ? around(row, count: stack.ids.count, limit: 3) : stack.ids.indices
+            let ys = edges(Array(stack.heights[rows]), length: size.height, minimum: compact ? 4.5 : 26)
             for (y, i) in rows.enumerated() {
                 output.append(
                     DiagramCell(
@@ -56,18 +76,44 @@ public struct Diagram: Equatable, Sendable {
         }
         return output
     }
+
+    // Project the visible part of each logical column onto the same cells as the drawing.
+    public func viewport(in cells: [DiagramCell]) -> Range<CGFloat>? {
+        guard stacks.contains(where: { $0.visible != (0..<1) }) else { return nil }
+        let byID = Dictionary(uniqueKeysWithValues: cells.map { ($0.id, $0.rect) })
+        var start = CGFloat.infinity
+        var end = -CGFloat.infinity
+        for stack in stacks {
+            guard let fraction = stack.visible, let rect = stack.ids.lazy.compactMap({ byID[$0] }).first else {
+                continue
+            }
+            start = min(start, rect.minX + fraction.lowerBound * rect.width)
+            end = max(end, rect.minX + fraction.upperBound * rect.width)
+        }
+        guard end > start else { return nil }
+        return start..<end
+    }
 }
 
 extension Strip {
-    public func diagram(frames: [UInt32: CGRect] = [:]) -> Diagram {
-        Diagram(
+    public func diagram(frames: [UInt32: CGRect] = [:], viewport: CGRect? = nil) -> Diagram {
+        let reference = viewport?.width ?? frames.values.map(\.width).max() ?? 1
+        return Diagram(
             stacks: columns.map { column in
-                let width = column.ids.compactMap { frames[$0]?.width }.first
+                let frame = column.ids.lazy.compactMap { frames[$0] }.first
                 let measured = column.ids.compactMap { frames[$0]?.height }
                 let weights = column.ids.map { heights[$0] ?? 1 / CGFloat(column.ids.count) }
+                let fallback: CGFloat = column.full || columns.count == 1 ? 1 : column.width
+                let width = frame.map { $0.width / max(1, reference) } ?? fallback
+                var portion: Range<CGFloat>? = 0..<1
+                if let viewport, let frame, frame.width > 0 {
+                    let from = max(0, (viewport.minX - frame.minX) / frame.width)
+                    let to = min(1, (viewport.maxX - frame.minX) / frame.width)
+                    portion = from < to ? from..<to : nil
+                }
                 return Diagram.Stack(
-                    ids: column.ids, width: width ?? (column.full ? 1 : column.width),
-                    heights: measured.count == column.ids.count ? measured : weights)
+                    ids: column.ids, width: width,
+                    heights: measured.count == column.ids.count ? measured : weights, visible: portion)
             })
     }
 }

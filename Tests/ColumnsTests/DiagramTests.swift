@@ -41,3 +41,34 @@ import Testing
     #expect(map.cells(size: CGSize(width: 22, height: 16), compact: true, focus: 5).map(\.id) == [3, 4, 5])
     #expect(map.cells(size: map.previewSize, compact: false, focus: 1).count == 5)
 }
+
+@Test func expandedIndicatorReflectsExactRatiosAndViewport() {
+    var strip = Strip()
+    strip.update(windows: [1, 2, 3], focused: 2)
+    let screen = CGRect(x: 0, y: 0, width: 1000, height: 700)
+    let frames = [
+        UInt32(1): CGRect(x: -500, y: 0, width: 1000, height: 700),
+        2: CGRect(x: 500, y: 0, width: 500, height: 700),
+        3: CGRect(x: 1000, y: 0, width: 500, height: 700),
+    ]
+    let diagram = strip.diagram(frames: frames, viewport: screen)
+    #expect(diagram.barWidth == 96)
+    let cells = diagram.cells(size: CGSize(width: diagram.barWidth, height: 16), compact: true, focus: 2)
+    #expect(cells.map(\.rect.width) == [48, 24, 24])
+    #expect(diagram.viewport(in: cells) == 24..<72)
+    let preview = diagram.cells(size: diagram.previewSize, compact: false, focus: 2)
+    #expect(diagram.viewport(in: preview) == 112..<336)
+    #expect(preview[0].rect.width == 2 * preview[1].rect.width)
+}
+
+@Test func adaptiveBarStaysBoundedAndIncludesFocusedColumn() {
+    var strip = Strip()
+    strip.update(windows: Array(1...12), focused: 11)
+    let map = strip.diagram()
+    #expect(map.barWidth == 112)
+    let cells = map.cells(size: CGSize(width: map.barWidth, height: 16), compact: true, focus: 11)
+    #expect(cells.count == 8)
+    #expect(cells.contains { $0.id == 11 })
+    #expect(map.viewport(in: cells) == nil)
+    #expect(map.cells(size: CGSize(width: 22, height: 16), compact: true, focus: 11).count == 3)
+}

@@ -1,4 +1,4 @@
-# NativeColumns 0.19
+# NativeColumns 0.20
 
 Gestor experimental para macOS con un monitor y escritorios de Mission Control. El icono de la barra de menús muestra la distribución y el número del escritorio actual. Haz clic para abrir el centro de control o usa ⌃⌥, para abrir Configuración.
 
@@ -24,7 +24,9 @@ Para mantener una ruta estable, copia la app a `~/Applications` antes de concede
 | Clic derecho o ⌃ + clic | Abrir Configuración |
 | ⌥ + clic | Alternar tiling y flotante en el escritorio actual |
 
-En tiling, el icono muestra hasta tres columnas y tres filas por columna alrededor del foco. La celda rellena indica la ventana enfocada. Dos rectángulos superpuestos indican modo flotante y un triángulo de alerta indica que falta Accesibilidad. Puedes ocultar el número desde **General → Número en la barra de menús**.
+En tiling, la distribución **Adaptable** usa entre 28 y 112 pt según el ancho de las columnas. Muestra hasta ocho columnas y tres filas por columna alrededor del foco. La celda rellena identifica la ventana enfocada. Cuando parte de la distribución queda fuera de pantalla, la línea inferior marca el tramo visible. La miniatura del panel usa la misma referencia y permite desplazarse por toda la distribución.
+
+En **General → Barra de menús** puedes elegir **Compacta** para volver al icono de 22 pt y hasta tres columnas, u ocultar el número del escritorio. Dos rectángulos superpuestos indican modo flotante y un triángulo de alerta indica que falta Accesibilidad.
 
 El centro de control usa la geometría de la distribución y los iconos de las apps. Haz clic en una miniatura para enfocar su ventana, incluso si está fuera del área visible. Desplázate por la miniatura cuando haya muchas columnas o filas. Las ventanas flotantes compatibles aparecen en una lista. El panel no captura imágenes del contenido.
 

@@ -6,6 +6,7 @@ struct MenuGlyph: Equatable {
     let focus: UInt32?
     let trusted: Bool
     let available: Bool
+    var compact = false
 
     func image() -> NSImage? {
         let icon: NSImage?
@@ -16,12 +17,15 @@ struct MenuGlyph: Equatable {
                 : (!available ? "rectangle.dashed" : (diagram == nil ? "rectangle.on.rectangle" : "rectangle"))
             icon = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         } else {
-            let size = CGSize(width: 22, height: 16)
-            let cells = diagram!.cells(size: size, compact: true, focus: focus)
+            let width: CGFloat = compact ? 22 : diagram!.barWidth
+            let size = CGSize(width: width, height: compact ? 16 : 18)
+            let cells = diagram!.cells(size: CGSize(width: width, height: 16), compact: true, focus: focus)
+            let viewport = compact ? nil : diagram!.viewport(in: cells)
             icon = NSImage(size: size, flipped: true) { _ in
                 NSColor.black.set()
                 for cell in cells {
-                    let box = cell.rect.insetBy(dx: 0.85, dy: 0.85)
+                    let box = cell.rect.insetBy(dx: compact ? 0.85 : 1.1, dy: 0.85)
+                        .offsetBy(dx: 0, dy: !compact && viewport == nil ? 1 : 0)
                     let r = min(1.7, box.width / 3, box.height / 3)
                     let path = NSBezierPath(roundedRect: box, xRadius: r, yRadius: r)
                     if cell.id == focus {
@@ -30,6 +34,12 @@ struct MenuGlyph: Equatable {
                         path.lineWidth = 1.1
                         path.stroke()
                     }
+                }
+                if let viewport {
+                    let marker = CGRect(
+                        x: viewport.lowerBound, y: 16.5, width: viewport.upperBound - viewport.lowerBound,
+                        height: 1.5)
+                    NSBezierPath(roundedRect: marker, xRadius: 0.75, yRadius: 0.75).fill()
                 }
                 return true
             }
@@ -147,7 +157,7 @@ struct ControlView: View {
                 Spacer()
                 Button("Salir") { perform(.command(.quit)) }.help("⌃⌥Q")
             }.controlSize(.small)
-        }.padding(16).frame(width: 332)
+        }.padding(16).frame(width: tiled && trusted ? 480 : 332)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
             .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.quaternary))
             .fixedSize(horizontal: false, vertical: true)
@@ -159,7 +169,7 @@ struct ControlView: View {
         return VStack(spacing: 8) {
             let selected = cells.first { $0.id == focus }?.rect ?? .zero
             let anchor = UnitPoint(
-                x: min(1, max(0, (selected.midX - 150) / max(1, size.width - 300))),
+                x: min(1, max(0, (selected.midX - 224) / max(1, size.width - 448))),
                 y: min(1, max(0, (selected.midY - 89) / max(1, size.height - 178))))
             ScrollView([.horizontal, .vertical], showsIndicators: false) {
                 ZStack(alignment: .topLeading) {
@@ -169,10 +179,15 @@ struct ControlView: View {
                                 .position(x: cell.rect.midX, y: cell.rect.midY)
                         }
                     }
-                }.frame(width: size.width, height: size.height)
+                    if let viewport = map.viewport(in: cells) {
+                        Capsule().fill(accent).frame(width: viewport.upperBound - viewport.lowerBound, height: 3)
+                            .position(x: (viewport.lowerBound + viewport.upperBound) / 2, y: size.height + 3)
+                            .allowsHitTesting(false)
+                    }
+                }.frame(width: size.width, height: size.height + 6)
             }
             .defaultScrollAnchor(anchor)
-            .frame(height: min(size.height, 178))
+            .frame(height: min(size.height, 178) + 6)
             HStack {
                 Text(map.ids.count == 1 ? "1 ventana" : "\(map.ids.count) ventanas")
                 Text("·")

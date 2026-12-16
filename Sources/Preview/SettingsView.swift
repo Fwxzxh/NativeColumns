@@ -34,7 +34,7 @@ struct SettingsView: View {
                     AppDragIcon { model.verifyAccess() }.frame(width: 34, height: 34)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("NativeColumns").font(.headline)
-                        Text("0.19").font(.caption).foregroundStyle(.secondary)
+                        Text("0.20").font(.caption).foregroundStyle(.secondary)
                     }
                 }.padding(.bottom, 18)
                 ForEach(SectionName.allCases, id: \.self) { page in
@@ -106,8 +106,6 @@ struct SettingsView: View {
             permissions
         } else {
             SettingsGroup("Modo del escritorio") {
-                Toggle("Número en la barra de menús", isOn: $model.showSpaceNumber)
-                    .toggleStyle(.switch).controlSize(.small)
                 Picker(
                     "Modo",
                     selection: Binding(
@@ -127,6 +125,18 @@ struct SettingsView: View {
                             : "Mueve las ventanas libremente. ⌥⇧L recupera la distribución."
                 )
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            SettingsGroup("Barra de menús") {
+                HStack {
+                    Text("Distribución")
+                    Spacer()
+                    Picker("Ancho del indicador", selection: $model.compactBar) {
+                        Text("Adaptable").tag(false)
+                        Text("Compacta").tag(true)
+                    }.labelsHidden().pickerStyle(.segmented).frame(width: 192)
+                }
+                Toggle("Mostrar número de escritorio", isOn: $model.showSpaceNumber)
+                    .toggleStyle(.switch).controlSize(.small)
             }
             SettingsGroup("Ventana en foco") {
                 HStack(spacing: 12) {

@@ -1,5 +1,10 @@
 # Historial de NativeColumns
 
+## 0.20 · 2026-12-15
+
+- Indicador de ancho adaptable con hasta ocho columnas y una línea que marca la porción visible del escritorio. Se conserva la opción compacta.
+- Centro de control de 480 pt en tiling. La miniatura conserva las proporciones medidas salvo cuando debe garantizar un tamaño mínimo de interacción.
+
 ## 0.19 · 2026-12-15
 
 - Icono dinámico con distribución, foco y número de escritorio configurable.

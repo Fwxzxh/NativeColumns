@@ -56,7 +56,7 @@ final class FocusMonitor: NSObject {
         let map = desktop.flatMap { desk -> Diagram? in
             guard var strip = layout(desk.id) else { return nil }
             strip.update(windows:strip.order.filter(live.contains), focused:focus)
-            return strip.diagram(frames:frames(desk.id))
+            return strip.diagram(frames:frames(desk.id), viewport:preferences.config.gaps.box(desk.area))
         }
         let number = SpaceInfo.list().first(where: { $0.current })?.number
         let view = ControlView(number:number, trusted:trusted, available:desktop != nil,
@@ -203,8 +203,8 @@ final class FocusMonitor: NSObject {
                 let current = preferences.spaces.first { $0.id == desktop?.id }
                 let label = current.map { "Escritorio \($0.number) · " } ?? ""
                 let number = preferences.showSpaceNumber ? current.map { " \($0.number)" } ?? "" : ""
-                let next = MenuGlyph(diagram:desktop.flatMap { strip?.diagram(frames:frames($0.id)) },
-                                     focus:focusedID, trusted:trusted, available:desktop != nil)
+                let next = MenuGlyph(diagram:desktop.flatMap { strip?.diagram(frames:frames($0.id), viewport:preferences.config.gaps.box($0.area)) },
+                                     focus:focusedID, trusted:trusted, available:desktop != nil, compact:preferences.compactBar)
                 if next != glyph {
                     if controls.isVisible { controls.dismiss() }
                     button.image = next.image()
