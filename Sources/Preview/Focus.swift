@@ -7,6 +7,7 @@ final class FocusMonitor: NSObject {
     var exception: (UInt64, UInt32) -> Bool = { _,_ in false }
     let preferences = Preferences()
     lazy var panel = PreferencesPanel(model: preferences)
+    let tabs = TabBars()
     private let border = OutlinePanel()
     private let windowID = dlsym(dlopen(nil, RTLD_LAZY), "_AXUIElementGetWindow")
     private var observer: AXObserver?
@@ -21,6 +22,7 @@ final class FocusMonitor: NSObject {
     func setScrolling(_ moving: Bool) {
         scrolling = moving
         if moving {
+            tabs.hide()
             pending?.cancel()
             border.orderOut(nil)
         } else { schedule() }
@@ -160,6 +162,7 @@ final class FocusMonitor: NSObject {
     }
 
     @objc private func changed() {
+        tabs.clear()
         controls.dismiss()
         border.orderOut(nil)
         schedule(after: 0.12)
@@ -217,6 +220,9 @@ final class FocusMonitor: NSObject {
         }
         if preferences.available != (desktop != nil) { preferences.available = desktop != nil }
         let strip = desktop.flatMap { layout($0.id) }
+        if trusted, let desktop, let strip {
+            tabs.sync(strip, frames: frames(desktop.id), desktop: desktop, preferences: preferences)
+        } else { tabs.clear() }
         let active = strip != nil
         if preferences.managed != active { preferences.managed = active }
         let statusText = !trusted ? "Falta Accesibilidad" : (active && preferences.arrows ? "Flechas activas" : "Flechas inactivas")

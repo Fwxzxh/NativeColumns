@@ -2,6 +2,12 @@
 
 El [historial](../CHANGELOG.md) enumera lo entregado. La prioridad es que el cambio de foco y de modo sea predecible en los escritorios nativos. Estas tareas son propuestas abiertas.
 
+## Pestañas por columna
+
+- [ ] Validar ⌘Tab, el Dock, Mission Control y cambios de Space con varias columnas de pestañas en aplicaciones reales.
+- [ ] Evaluar la transparencia de Ghostty sobre otra ventana sin minimizarla ni ocultar la aplicación.
+- [ ] Probar los mínimos de altura al cambiar la resolución y el tamaño del Dock.
+
 ## Fiabilidad
 
 - [ ] Probar cierres, minimización, ventanas ocultas y cambios rápidos entre Spaces mientras una ventana está separada. Verificar que ninguna ventana quede fuera de alcance.

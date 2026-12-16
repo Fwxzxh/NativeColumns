@@ -102,6 +102,7 @@ final class Manager: NSObject, NSApplicationDelegate {
         monitor.frames = { [weak self] space in self?.diagramFrames[space] ?? [:] }
         monitor.quickCommand = { [weak self] command in self?.run(command) }
         monitor.jump = { [weak self] item in self?.focusFromMenu(item) }
+        monitor.tabs.choose = monitor.jump
         monitor.layout = { [weak self] space in self?.layouts[space] }
         monitor.preferences.quit = { [weak self] in self?.quit() }
         monitor.preferences.toggleWindow = { [weak self] in self?.run(.toggleFloating) }
@@ -354,6 +355,7 @@ final class Manager: NSObject, NSApplicationDelegate {
         focusWork?.cancel()
         animation.cancel()
         navigation(false)
+        monitor.tabs.clear()
         diagramFrames[desktop.id] = nil
         layouts[desktop.id] = nil
         lastSpace = nil
@@ -439,6 +441,7 @@ final class Manager: NSObject, NSApplicationDelegate {
         }
         windows.removeAll { w in journal.exceptions?.contains { $0.matches(w.record) } == true }
         if command == .tile && windows.isEmpty && (!pending || retry >= 3) {
+            monitor.tabs.clear()
             layouts[desktop.id] = Strip()
             observe([])
             navigation(false)
@@ -490,7 +493,10 @@ final class Manager: NSObject, NSApplicationDelegate {
         lazy var minimums = Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0.minimum) })
         if let command, command != .tile {
             guard let next = strip.navigate(command, from: front, area: area,
-                                            minimums: cached == nil ? minimums : [:], gap: gaps.spacing) else { return }
+                                            minimums: cached == nil ? minimums : [:], gap: gaps.spacing) else {
+                if command == .toggleTabs { NSSound.beep() }
+                return
+            }
             focus = next
         }
         let oldOffset = strip.offset
@@ -519,6 +525,7 @@ final class Manager: NSObject, NSApplicationDelegate {
         }
         layouts[desktop.id] = strip
         diagramFrames[desktop.id] = frames
+        monitor.tabs.prepare(strip, windows: participants)
         snapshotTimer?.cancel()
         let flush = DispatchWorkItem { [weak self] in self?.flushLayouts() }
         snapshotTimer = flush
@@ -533,6 +540,16 @@ final class Manager: NSObject, NSApplicationDelegate {
                         style: animate ? config.motionStyle : .instant, speed: config.motionSpeed, eventTime: eventTime)
         monitor.schedule()
         guard eligible, Desktop.current()?.id == desktop.id else { return }
+        // Restore the stacking order of other tab groups before raising the focused window.
+        // AXRaise does not require activating the background application.
+        if command == .tile {
+            for group in strip.tabGroups where !group.ids.contains(focus) {
+                guard ids.first(where: group.ids.contains) != group.selected,
+                      let top = participants.first(where: { $0.id == group.selected }),
+                      group.ids.allSatisfy({ frames[$0] == frames[group.selected] }) else { continue }
+                AXUIElementPerformAction(top.ax, kAXRaiseAction as CFString)
+            }
+        }
         if command == nil && ids.first == focus { return }
         if command != nil && focus != front {
             expectedFocus = (focus, ProcessInfo.processInfo.systemUptime + 0.20)

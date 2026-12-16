@@ -10,10 +10,14 @@ public struct Diagram: Equatable, Sendable {
         let ids: [UInt32]
         let width: CGFloat
         let heights: [CGFloat]
+        let tabbed: Bool
         let visible: Range<CGFloat>?
     }
     let screenAspect: CGFloat
     let stacks: [Stack]
+    public func tabMode(for id: UInt32) -> Bool? {
+        stacks.first { $0.ids.count > 1 && $0.ids.contains(id) }?.tabbed
+    }
     public var count: Int { stacks.count }
     public var ids: [UInt32] { stacks.flatMap(\.ids) }
 
@@ -65,7 +69,7 @@ public struct Diagram: Equatable, Sendable {
     // Scrolling changes the viewport marker, but not the layout.
     public func sameLayout(as other: Diagram) -> Bool {
         count == other.count && zip(stacks, other.stacks).allSatisfy {
-            $0.ids == $1.ids && $0.width == $1.width && $0.heights == $1.heights
+            $0.tabbed == $1.tabbed && $0.ids == $1.ids && $0.width == $1.width && $0.heights == $1.heights
         }
     }
 
@@ -130,7 +134,7 @@ extension Strip {
                 }
                 return Diagram.Stack(
                     ids: column.ids, width: width,
-                    heights: measured.count == column.ids.count ? measured : weights, visible: portion)
+                    heights: measured.count == column.ids.count ? measured : weights, tabbed: column.showsTabs, visible: portion)
             })
     }
 }

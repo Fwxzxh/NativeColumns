@@ -4,7 +4,7 @@ public enum Command: UInt32, CaseIterable, Sendable {
     case tile = 1, left, right, swapLeft, swapRight, restore, quit, settings
     case up, down, swapUp, swapDown, groupLeft, groupRight, previous, firstColumn, lastColumn
     case smaller, larger, shrink, grow, balance, fullWidth, shorter, taller, resetHeight
-    case moveLeft, moveRight, toggleLayout, toggleFloating
+    case moveLeft, moveRight, toggleLayout, toggleFloating, toggleTabs
 }
 
 public struct Strip: Codable {
@@ -13,6 +13,9 @@ public struct Strip: Codable {
         var selected: UInt32
         var width: CGFloat = 0.5
         var full = false
+        // Optional so journals written before 0.23 still decode.
+        var tabbed: Bool?
+        var showsTabs: Bool { tabbed == true && ids.count > 1 }
         init(_ id: UInt32) { ids = [id]; selected = id }
     }
     public internal(set) var offset: CGFloat = 0
@@ -24,6 +27,11 @@ public struct Strip: Codable {
     public init() {}
     public var order: [UInt32] { columns.flatMap(\.ids) }
     public var visible: [UInt32] { columns.dropFirst(first).prefix(2).flatMap(\.ids) }
+
+    public static let tabInset: CGFloat = 40
+    public var tabGroups: [(ids: [UInt32], selected: UInt32)] {
+        columns.filter(\.showsTabs).map { ($0.ids, $0.selected) }
+    }
 
     private mutating func select(_ id: UInt32) {
         guard let i = columns.firstIndex(where: { $0.ids.contains(id) }) else { return }
@@ -84,7 +92,10 @@ public struct Strip: Codable {
                     let required = rows.reduce(CGFloat(rows.count + 1) * gap) {
                         $0 + (minimums[$1]?.height ?? .infinity)
                     }
-                    if required > area.height {
+                    if columns[j].tabbed == true {
+                        guard rows.allSatisfy({ (minimums[$0]?.height ?? .infinity) + Self.tabInset + 2 * gap <= area.height })
+                        else { return nil }
+                    } else if required > area.height {
                         // Preserve every row when the neighboring stack is already full.
                         guard command == .moveLeft || command == .moveRight else { return nil }
                         columns.swapAt(i, j)
@@ -100,6 +111,14 @@ public struct Strip: Codable {
                 columns.insert(Column(focus), at: left ? i : i + 1)
             }
             heights[focus] = nil
+        case .toggleTabs:
+            guard columns[i].ids.count > 1 else { return nil }
+            if !columns[i].showsTabs, let area {
+                guard columns[i].ids.allSatisfy({
+                    (minimums[$0]?.height ?? .infinity) + Self.tabInset + 2 * gap <= area.height
+                }) else { return nil }
+            }
+            columns[i].tabbed = !columns[i].showsTabs
         case .fullWidth: columns[i].full.toggle()
         case .balance:
             heights.removeAll()
@@ -118,7 +137,7 @@ public struct Strip: Codable {
 
         case .shorter, .taller, .resetHeight:
             let ids = columns[i].ids
-            guard ids.count > 1 else { return nil }
+            guard ids.count > 1, !columns[i].showsTabs else { return nil }
             let equal = 1 / CGFloat(ids.count)
             if command == .resetHeight { for id in ids { heights[id] = nil } }
             else {

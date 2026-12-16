@@ -95,7 +95,16 @@ extension Strip {
         var result: [UInt32: CGRect] = [:]
         for (i, span) in spans.enumerated() {
             let frame = span.offsetBy(dx: box.minX - offset, dy: 0)
-            let ids = rows(shown[i])
+            let column = shown[i]
+            if column.showsTabs, column.ids.allSatisfy({ id in
+                guard let size = minimums[id] else { return false }
+                return size.width <= frame.width && size.height + Self.tabInset <= frame.height
+            }) {
+                let shared = frame.divided(atDistance: Self.tabInset, from: .minYEdge).remainder
+                for id in column.ids { result[id] = shared }
+                continue
+            }
+            let ids = rows(column)
             guard ids.allSatisfy({ id in
                 guard let size = minimums[id] else { return false }
                 return size.width <= frame.width && size.height <= frame.height

@@ -1,5 +1,10 @@
 # Historial de NativeColumns
 
+## 0.23 · 2026-12-16
+
+- Pestañas experimentales por columna con ⌃⌥T o desde el menú. Barra con iconos, títulos para distinguir ventanas de una app, selección animada y compatibilidad con Reducir movimiento.
+- Selección por clic o ⌥↑ / ⌥↓. Al volver a filas se recuperan las proporciones. Los escritorios existentes siguen en su modo anterior.
+
 ## 0.22 · 2026-12-15
 
 - Márgenes con vista previa de tres ventanas, controles deslizantes y ajuste de 1 pt. Arrastrar actualiza la vista previa y soltar aplica el cambio.

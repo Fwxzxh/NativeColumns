@@ -139,6 +139,10 @@ struct ControlView: View {
                             "rectangle.on.rectangle", "⌥ ⇧ Espacio", .toggleFloating
                         )
                         .disabled(selected == nil)
+                        if let focus, let tabs = diagram?.tabMode(for: focus) {
+                            action(tabs ? "Volver a filas" : "Mostrar como pestañas",
+                                   tabs ? "rectangle.split.1x2" : "macwindow.on.rectangle", "⌃ ⌥ T", .toggleTabs)
+                        }
                         action("Ancho completo", "arrow.left.and.right", "⌥ ⇧ F", .fullWidth)
                             .disabled(!inGrid || (diagram?.count ?? 0) < 2)
                         action("Equilibrar ventanas", "rectangle.split.2x1", "⌥ ⇧ B", .balance)
@@ -192,6 +196,9 @@ struct ControlView: View {
                 Text(map.ids.count == 1 ? "1 ventana" : "\(map.ids.count) ventanas")
                 Text("·")
                 Text(map.count == 1 ? "1 columna" : "\(map.count) columnas")
+                if let id = hover ?? focus, map.tabMode(for: id) == true {
+                    Label("Pestañas", systemImage: "macwindow.on.rectangle").fixedSize()
+                }
                 Spacer()
                 if let label = windows.first(where: { $0.id == (hover ?? focus) })?.name {
                     Text(label).lineLimit(1).foregroundStyle(.primary)

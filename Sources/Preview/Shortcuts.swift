@@ -25,6 +25,7 @@ struct Shortcut {
     static let navigation = [
         Shortcut(.left, kVK_LeftArrow),
         Shortcut(.right, kVK_RightArrow),
+        Shortcut(.toggleTabs, kVK_ANSI_T, control: true),
         Shortcut(.moveLeft, kVK_LeftArrow, shift: true),
         Shortcut(.moveRight, kVK_RightArrow, shift: true),
         Shortcut(.swapLeft, kVK_LeftArrow, shift: true, control: true),
@@ -61,8 +62,9 @@ extension Shortcut {
         case .settings: "Mostrar u ocultar ajustes"
         case .left: "Columna izquierda"
         case .right: "Columna derecha"
-        case .up: "Fila superior"
-        case .down: "Fila inferior"
+        case .toggleTabs: "Alternar filas y pestañas"
+        case .up: "Fila o pestaña anterior"
+        case .down: "Fila o pestaña siguiente"
         case .previous: "Volver al foco anterior"
         case .firstColumn: "Primera columna"
         case .lastColumn: "Última columna"

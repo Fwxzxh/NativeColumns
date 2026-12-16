@@ -1,4 +1,4 @@
-# NativeColumns 0.22
+# NativeColumns 0.23
 
 Gestor experimental para macOS con un monitor y escritorios de Mission Control. El icono de la barra de menús muestra la distribución y el número del escritorio actual. Haz clic para abrir el centro de control o usa ⌃⌥, para abrir Configuración.
 
@@ -170,6 +170,19 @@ Tras 1.2 segundos de inactividad de las flechas horizontales, la app reemplaza e
 - `firstPositionWriteMs` va del evento a la primera escritura de posición confirmada por Accesibilidad. No mide la presentación física de píxeles. Cambiar de foco sin mover ventanas no genera esa muestra.
 - `finishedMs` cubre las transiciones con movimiento que llegan al final. Las redirigidas se cuentan en `retargets`.
 - `cacheHits`, `arrowScans`, `focusConfirmations` y `skippedFrames` miden reutilización, inspecciones completas, confirmaciones del foco y fotogramas omitidos por sobrecarga.
+
+## Pestañas por columna · Experimental
+
+Con dos ventanas en columnas contiguas, enfoca la derecha y pulsa **⌥⇧←** para apilarlas si caben. Pulsa **⌃⌥T** para alternar entre filas (Fit) y pestañas en esa columna. También puedes usar **Mostrar como pestañas** o **Volver a filas** en el menú de NativeColumns. Las demás columnas conservan su distribución.
+
+- Haz clic en una pestaña o pulsa **⌥↑ / ⌥↓** para cambiar de ventana. **⌥⇧↑ / ⌥⇧↓** cambia el orden.
+- **⌥← / ⌥→** cambia de columna. Al regresar se selecciona la última pestaña activa.
+- **⌃⌥T** recupera las proporciones de altura de Fit. Los ajustes individuales de altura solo funcionan en Fit.
+- **⌥⇧T** sigue restaurando las ventanas del escritorio.
+
+La barra usa 40 pt sobre la columna y aparece con dos o más ventanas. Si una ventana necesita más altura de la disponible tras reservar ese espacio, se rechaza la activación. La selección y el modo se guardan con la distribución mientras las ventanas mantengan su identidad.
+
+Las ventanas comparten posición y tamaño. La seleccionada pasa al frente y las demás permanecen abiertas detrás. Una app translúcida puede dejar ver la ventana inferior y Mission Control puede mostrar cada ventana por separado. La barra desaparece durante el desplazamiento horizontal. Las alturas predefinidas y el desplazamiento vertical continuo siguen fuera del alcance de esta versión.
 
 ## Desarrollo
 

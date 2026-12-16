@@ -34,7 +34,7 @@ struct SettingsView: View {
                     AppDragIcon { model.verifyAccess() }.frame(width: 34, height: 34)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("NativeColumns").font(.headline)
-                        Text("0.22").font(.caption).foregroundStyle(.secondary)
+                        Text("0.23").font(.caption).foregroundStyle(.secondary)
                     }
                 }.padding(.bottom, 18)
                 ForEach(SectionName.allCases, id: \.self) { page in
@@ -387,7 +387,7 @@ private struct ShortcutView: View {
             }
         case 2:
             Shortcut.navigation.filter {
-                [.moveLeft, .moveRight, .swapLeft, .swapRight, .swapUp, .swapDown, .groupLeft, .groupRight]
+                [.toggleTabs, .moveLeft, .moveRight, .swapLeft, .swapRight, .swapUp, .swapDown, .groupLeft, .groupRight]
                     .contains($0.command)
             }
         default:
