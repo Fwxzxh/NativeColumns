@@ -245,10 +245,12 @@ final class FocusMonitor: NSObject {
                 }
                 glyphSpace = current
                 if button.title != number { button.title = number }
-                let tip = label + panelTitle + "\nClic derecho para configurar · ⌥ clic para alternar modo"
+                let position = focusedID.flatMap { next.diagram?.tabPosition(for: $0) }
+                let description = label + panelTitle + (position.map { " · Pestaña \($0.index) de \($0.count)" } ?? "")
+                let tip = description + "\nClic derecho para configurar · ⌥ clic para alternar modo"
                 if button.toolTip != tip {
                     button.toolTip = tip
-                    button.setAccessibilityLabel(label + panelTitle)
+                    button.setAccessibilityLabel(description)
                 }
             }
         }

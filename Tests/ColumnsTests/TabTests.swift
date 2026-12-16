@@ -74,3 +74,41 @@ private func stack() -> Strip {
     let next = journal.reattach(members[2], to: s, live: members)
     #expect(next.tabGroups.first?.ids == [2,3])
 }
+
+@Test func tabPreviewRemembersSelectionWithoutChangingLayout() {
+    var s = stack()
+    _ = s.navigate(.toggleTabs, from: 3)
+    let original = s.diagram()
+    _ = s.navigate(.up, from: 3)
+    let map = s.diagram()
+    #expect(original != map)
+    #expect(original.sameLayout(as: map))
+    #expect(map.tabPosition(for: 2)?.index == 1)
+    #expect(map.tabPosition(for: 3)?.count == 2)
+    for compact in [true, false] {
+        let size = compact ? CGSize(width: 22, height: 16) : map.previewSize
+        let cells = map.cells(size: size, compact: compact, focus: 1)
+        #expect(cells.map(\.id) == [1,2])
+        #expect(cells.last?.tabs == [2,3])
+        #expect(cells.last?.rect.height == size.height)
+        #expect(map.cells(size: size, compact: compact, focus: 3).last?.id == 3)
+    }
+    _ = s.navigate(.toggleTabs, from: 2)
+    #expect(s.diagram().cells(size: map.previewSize, compact: false, focus: 2).count == 3)
+}
+
+@Test func menuTabsKeepViewportAndAllTargets() {
+    var s = stack()
+    for id: UInt32 in 4...9 {
+        s.update(windows: s.order + [id], focused: id)
+        _ = s.navigate(.moveLeft, from: id)
+    }
+    _ = s.navigate(.toggleTabs, from: 9)
+    _ = s.navigate(.fullWidth, from: 1)
+    let frames = s.allFrames(in: area, minimums: Dictionary(uniqueKeysWithValues: s.order.map { ($0, CGSize.zero) }), focus: 9)
+    let map = s.diagram(frames: frames, viewport: area.insetBy(dx: 12, dy: 12))
+    let cells = map.cells(size: map.previewSize, compact: false, focus: 9)
+    #expect(cells.last?.tabs == Array(2...9))
+    #expect(map.previewSize.height < 180)
+    #expect(map.viewport(in: cells)?.upperBound == map.previewSize.width)
+}

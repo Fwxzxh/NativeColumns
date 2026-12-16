@@ -24,8 +24,29 @@ struct MenuGlyph: Equatable {
             icon = NSImage(size: size, flipped: true) { _ in
                 NSColor.black.set()
                 for cell in cells {
-                    let box = cell.rect.insetBy(dx: compact ? 0.85 : 1.1, dy: 0.85)
+                    var box = cell.rect.insetBy(dx: compact ? 0.85 : 1.1, dy: 0.85)
                         .offsetBy(dx: 0, dy: !compact && viewport == nil ? 1 : 0)
+                    if let index = cell.tabs.firstIndex(of: cell.id) {
+                        // Use a sliding thumb when individual tabs would be narrower than a pixel.
+                        let step = box.width / CGFloat(cell.tabs.count)
+                        let thumb = min(box.width / 2, max(1.6, step - 0.7))
+                        let x = (box.width - thumb) * CGFloat(index) / CGFloat(cell.tabs.count - 1)
+                        NSColor.black.withAlphaComponent(0.36).setFill()
+                        let track = CGRect(x: box.minX, y: box.minY, width: box.width, height: 2.5)
+                        if step >= 2.5 {
+                            for i in cell.tabs.indices where i != index {
+                                let segment = CGRect(x: box.minX + (box.width - thumb) * CGFloat(i)
+                                    / CGFloat(cell.tabs.count - 1), y: box.minY, width: thumb, height: 2.5)
+                                NSBezierPath(roundedRect: segment, xRadius: 0.7, yRadius: 0.7).fill()
+                            }
+                        } else {
+                            NSBezierPath(roundedRect: track, xRadius: 1, yRadius: 1).fill()
+                        }
+                        NSColor.black.setFill()
+                        let selected = CGRect(x: box.minX + x, y: box.minY, width: thumb, height: 2.5)
+                        NSBezierPath(roundedRect: selected, xRadius: 0.7, yRadius: 0.7).fill()
+                        box = box.divided(atDistance: 4.5, from: .minYEdge).remainder
+                    }
                     let r = min(1.7, box.width / 3, box.height / 3)
                     let path = NSBezierPath(roundedRect: box, xRadius: r, yRadius: r)
                     if cell.id == focus {
@@ -179,7 +200,11 @@ struct ControlView: View {
                 ZStack(alignment: .topLeading) {
                     ForEach(cells) { cell in
                         if let item = windows.first(where: { $0.id == cell.id }) {
-                            tile(item, size: cell.rect.size).id(item.id)
+                            VStack(spacing: 0) {
+                                if !cell.tabs.isEmpty { tabStrip(cell) }
+                                tile(item, size: CGSize(width: cell.rect.width,
+                                    height: cell.rect.height - (cell.tabs.isEmpty ? 0 : 28)))
+                            }.id(item.id)
                                 .position(x: cell.rect.midX, y: cell.rect.midY)
                         }
                     }
@@ -205,6 +230,39 @@ struct ControlView: View {
                 }
             }.font(.caption).foregroundStyle(.secondary)
         }
+    }
+
+    private func tabStrip(_ cell: DiagramCell) -> some View {
+        let width = max(26, (cell.rect.width - 6) / CGFloat(cell.tabs.count))
+        return ScrollViewReader { reader in
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 0) {
+                    ForEach(cell.tabs, id: \.self) { id in
+                        if let item = windows.first(where: { $0.id == id }) {
+                            let selected = id == cell.id
+                            Button { perform(.focus(item.record)) } label: {
+                                Group {
+                                    if let icon = item.icon {
+                                        Image(nsImage: icon).resizable().frame(width: 16, height: 16)
+                                    } else {
+                                        Text(String(item.name.prefix(1)))
+                                    }
+                                }.frame(width: width, height: 24)
+                                    .background(selected ? accent.opacity(0.22) :
+                                        Color.primary.opacity(hover == id ? 0.12 : 0.04),
+                                        in: RoundedRectangle(cornerRadius: 5))
+                                    .overlay(alignment: .bottom) {
+                                        if selected { Capsule().fill(accent).frame(height: 2).padding(.horizontal, 4) }
+                                    }
+                                    .contentShape(Rectangle())
+                            }.buttonStyle(.plain).id(id).help(item.name).accessibilityLabel(item.name)
+                                .accessibilityAddTraits(selected ? .isSelected : [])
+                                .onHover { hover = $0 ? id : nil }
+                        }
+                    }
+                }
+            }.onAppear { reader.scrollTo(cell.id, anchor: .center) }
+        }.frame(width: cell.rect.width - 6, height: 24).padding(.vertical, 2)
     }
 
     private func tile(_ item: MenuWindow, size: CGSize) -> some View {

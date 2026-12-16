@@ -3,6 +3,7 @@ import Foundation
 public struct DiagramCell: Equatable, Identifiable, Sendable {
     public let id: UInt32
     public let rect: CGRect
+    public let tabs: [UInt32]
 }
 
 public struct Diagram: Equatable, Sendable {
@@ -10,13 +11,19 @@ public struct Diagram: Equatable, Sendable {
         let ids: [UInt32]
         let width: CGFloat
         let heights: [CGFloat]
-        let tabbed: Bool
+        let selection: UInt32?
+        var tabbed: Bool { selection != nil }
         let visible: Range<CGFloat>?
     }
     let screenAspect: CGFloat
     let stacks: [Stack]
     public func tabMode(for id: UInt32) -> Bool? {
         stacks.first { $0.ids.count > 1 && $0.ids.contains(id) }?.tabbed
+    }
+    public func tabPosition(for id: UInt32) -> (index: Int, count: Int)? {
+        guard let stack = stacks.first(where: { $0.tabbed && $0.ids.contains(id) }),
+              let index = stack.ids.firstIndex(of: id) else { return nil }
+        return (index + 1, stack.ids.count)
     }
     public var count: Int { stacks.count }
     public var ids: [UInt32] { stacks.flatMap(\.ids) }
@@ -58,7 +65,7 @@ public struct Diagram: Equatable, Sendable {
     public var previewSize: CGSize {
         let width = max(previewWidth, CGFloat(64 * count))
         let height = min(178, max(132, (width / max(1, aspect)).rounded()))
-        let rows = stacks.map { $0.ids.count }.max() ?? 0
+        let rows = stacks.map { $0.tabbed ? 1 : $0.ids.count }.max() ?? 0
         return CGSize(width: width, height: max(height, CGFloat(36 * rows)))
     }
 
@@ -84,13 +91,19 @@ public struct Diagram: Equatable, Sendable {
         for (x, index) in visible.enumerated() {
             let stack = stacks[index]
             let row = focus.flatMap { stack.ids.firstIndex(of: $0) }
+            if let selection = stack.selection {
+                let active = row.map { stack.ids[$0] } ?? selection
+                let rect = CGRect(x: xs[x], y: 0, width: xs[x + 1] - xs[x], height: size.height)
+                output.append(DiagramCell(id: active, rect: rect, tabs: stack.ids))
+                continue
+            }
             let rows = compact ? around(row, count: stack.ids.count, limit: 3) : stack.ids.indices
             let ys = edges(Array(stack.heights[rows]), length: size.height, minimum: compact ? 4.5 : 26)
             for (y, i) in rows.enumerated() {
                 output.append(
                     DiagramCell(
                         id: stack.ids[i],
-                        rect: CGRect(x: xs[x], y: ys[y], width: xs[x + 1] - xs[x], height: ys[y + 1] - ys[y])))
+                        rect: CGRect(x: xs[x], y: ys[y], width: xs[x + 1] - xs[x], height: ys[y + 1] - ys[y]), tabs: []))
             }
         }
         return output
@@ -134,7 +147,8 @@ extension Strip {
                 }
                 return Diagram.Stack(
                     ids: column.ids, width: width,
-                    heights: measured.count == column.ids.count ? measured : weights, tabbed: column.showsTabs, visible: portion)
+                    heights: measured.count == column.ids.count ? measured : weights,
+                    selection: column.showsTabs ? column.selected : nil, visible: portion)
             })
     }
 }

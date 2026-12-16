@@ -1,5 +1,10 @@
 # Historial de NativeColumns
 
+## 0.24 · 2026-12-16
+
+- El indicador de la barra de menús distingue las columnas de pestañas de las filas de Fit en los modos Adaptable y Compacto.
+- La miniatura permite elegir cada pestaña por su icono. La descripción accesible indica la posición de la pestaña enfocada.
+
 ## 0.23 · 2026-12-16
 
 - Pestañas experimentales por columna con ⌃⌥T o desde el menú. Barra con iconos, títulos para distinguir ventanas de una app, selección animada y compatibilidad con Reducir movimiento.
