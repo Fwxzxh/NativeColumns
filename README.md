@@ -1,6 +1,6 @@
-# NativeColumns 0.18
+# NativeColumns 0.19
 
-Gestor experimental para macOS con un monitor y escritorios de Mission Control. El icono de la barra muestra columnas en tiling y dos ventanas superpuestas en flotante. Abre el panel desde el icono o con ⌃⌥,.
+Gestor experimental para macOS con un monitor y escritorios de Mission Control. El icono de la barra de menús muestra la distribución y el número del escritorio actual. Haz clic para abrir el centro de control o usa ⌃⌥, para abrir Configuración.
 
 [Historial](CHANGELOG.md) · [Trabajo pendiente](docs/ROADMAP.md) · [Guía técnica y pruebas](docs/DEVELOPMENT.md)
 
@@ -15,6 +15,20 @@ open .build/NativeColumns.app
 ```
 
 Para mantener una ruta estable, copia la app a `~/Applications` antes de concederle Accesibilidad. Ejecuta una sola copia a la vez. La skill usa esa ruta.
+
+## Centro de control
+
+| Interacción en la barra de menús | Acción |
+|---|---|
+| Clic | Abrir o cerrar el centro de control |
+| Clic derecho o ⌃ + clic | Abrir Configuración |
+| ⌥ + clic | Alternar tiling y flotante en el escritorio actual |
+
+En tiling, el icono muestra hasta tres columnas y tres filas por columna alrededor del foco. La celda rellena indica la ventana enfocada. Dos rectángulos superpuestos indican modo flotante y un triángulo de alerta indica que falta Accesibilidad. Puedes ocultar el número desde **General → Número en la barra de menús**.
+
+El centro de control usa la geometría de la distribución y los iconos de las apps. Haz clic en una miniatura para enfocar su ventana, incluso si está fuera del área visible. Desplázate por la miniatura cuando haya muchas columnas o filas. Las ventanas flotantes compatibles aparecen en una lista. El panel no captura imágenes del contenido.
+
+El botón de modo alterna el escritorio. Las acciones rápidas permiten separar o reincorporar la ventana en foco, alternar el ancho completo y equilibrar la distribución. Para cerrar el panel también puedes hacer clic fuera.
 
 ## Separar una ventana
 
@@ -109,7 +123,7 @@ En Permisos, pulsa «Abrir Ajustes…» y arrastra el icono de NativeColumns del
 
 «Verificar de nuevo» consulta el permiso y actualiza el foco. La hora indica la última comprobación manual, apertura del panel o cambio de permiso detectado.
 
-El borde requiere Accesibilidad y solo aparece al enfocar una ventana organizada cuando hay al menos dos ventanas del mismo mosaico en el Space. También cuentan las filas apiladas. Se oculta durante el desplazamiento y en escritorios libres. Se puede apagar o cambiar entre cinco colores y grosores de 1 a 5 puntos. Se oculta en pantalla completa, en ventanas de otras capas y en escritorios no compatibles. El panel se puede cerrar sin salir de la app. Para recuperarlo pulsa el icono de tres columnas, usa ⌃ ⌥ , o vuelve a abrir NativeColumns en Finder.
+El borde requiere Accesibilidad y solo aparece al enfocar una ventana organizada cuando hay al menos dos ventanas del mismo mosaico en el Space. También cuentan las filas apiladas. Se oculta durante el desplazamiento y en escritorios libres. Se puede apagar o cambiar entre cinco colores y grosores de 1 a 5 puntos. Se oculta en pantalla completa, en ventanas de otras capas y en escritorios no compatibles. El panel se puede cerrar sin salir de la app. Para recuperarlo haz clic derecho en el icono de la barra, usa ⌃ ⌥ , o vuelve a abrir NativeColumns en Finder.
 
 ### Animación del foco
 

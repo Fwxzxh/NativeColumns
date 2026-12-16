@@ -1,5 +1,11 @@
 # Historial de NativeColumns
 
+## 0.19 · 2026-12-15
+
+- Icono dinámico con distribución, foco y número de escritorio configurable.
+- Centro de control con miniatura interactiva de columnas y pilas, lista de ventanas flotantes y acciones rápidas.
+- Clic derecho para configurar y ⌥ + clic para alternar el modo del escritorio. Se conserva ⌃⌥, para abrir los ajustes.
+
 ## 0.18 · 2026-12-15
 
 - Entrada del borde con variaciones breves de opacidad, grosor y color. Al navegar rápidamente se atenúa el efecto.

@@ -40,6 +40,9 @@ final class Preferences: ObservableObject {
     @Published var unavailable = 0
     @Published var arrows = false
     @Published var managed = false
+    @Published var showSpaceNumber = UserDefaults.standard.object(forKey: "showSpaceNumber") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(showSpaceNumber, forKey: "showSpaceNumber"); redraw?() }
+    }
     @Published var available = false
     @Published var motionStyle = MotionStyle(rawValue: UserDefaults.standard.string(forKey: "motionStyle") ?? "")
         ?? (UserDefaults.standard.object(forKey: "animateScroll") as? Bool == false ? .instant : .native) {

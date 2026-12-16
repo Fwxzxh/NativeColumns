@@ -20,6 +20,7 @@ final class Manager: NSObject, NSApplicationDelegate {
     private var cache: NavigationCache?
     private var focusWork: DispatchWorkItem?
     private var expectedFocus: (id: UInt32, deadline: Double)?
+    private var diagramFrames: [UInt64:[UInt32:CGRect]] = [:]
     private var layouts: [UInt64: Strip] = [:]
     private var journal = Journal()
     private var snapshotTimer: DispatchWorkItem?
@@ -98,6 +99,9 @@ final class Manager: NSObject, NSApplicationDelegate {
             center.addObserver(self, selector: #selector(schedule), name: name, object: nil)
         }
         animation.stateChanged = { [weak self] moving in self?.monitor.setScrolling(moving) }
+        monitor.frames = { [weak self] space in self?.diagramFrames[space] ?? [:] }
+        monitor.quickCommand = { [weak self] command in self?.run(command) }
+        monitor.jump = { [weak self] item in self?.focusFromMenu(item) }
         monitor.layout = { [weak self] space in self?.layouts[space] }
         monitor.preferences.quit = { [weak self] in self?.quit() }
         monitor.preferences.toggleWindow = { [weak self] in self?.run(.toggleFloating) }
@@ -350,6 +354,7 @@ final class Manager: NSObject, NSApplicationDelegate {
         focusWork?.cancel()
         animation.cancel()
         navigation(false)
+        diagramFrames[desktop.id] = nil
         layouts[desktop.id] = nil
         lastSpace = nil
         observe([])
@@ -513,6 +518,7 @@ final class Manager: NSObject, NSApplicationDelegate {
             cache = NavigationCache(desktop: desktop, windows: windows, expires: expiry, frames: frames)
         }
         layouts[desktop.id] = strip
+        diagramFrames[desktop.id] = frames
         snapshotTimer?.cancel()
         let flush = DispatchWorkItem { [weak self] in self?.flushLayouts() }
         snapshotTimer = flush
@@ -536,6 +542,19 @@ final class Manager: NSObject, NSApplicationDelegate {
                                          kAXFocusedWindowAttribute as CFString, selected.ax)
         }
         AXUIElementPerformAction(selected.ax, kAXRaiseAction as CFString)
+    }
+
+    private func focusFromMenu(_ item: SavedWindow) {
+        guard !movingWindow, AXIsProcessTrusted(), let desktop = Desktop.current(), desktop.id == item.space,
+              let selected = Window.scan(desktop).first(where: { $0.record.matches(item) }),
+              Desktop.currentID() == desktop.id, desktop.contains(item.id) else { NSSound.beep(); return }
+        expectedFocus = nil
+        if !selected.app.isActive { selected.app.activate() }
+        AXUIElementSetAttributeValue(selected.ax, kAXMainAttribute as CFString, kCFBooleanTrue)
+        AXUIElementSetAttributeValue(AXUIElementCreateApplication(item.pid), kAXFocusedWindowAttribute as CFString, selected.ax)
+        AXUIElementPerformAction(selected.ax, kAXRaiseAction as CFString)
+        focusChanged()
+        monitor.schedule()
     }
 
     private func quit() {

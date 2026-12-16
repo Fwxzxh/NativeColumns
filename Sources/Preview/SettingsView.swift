@@ -34,7 +34,7 @@ struct SettingsView: View {
                     AppDragIcon { model.verifyAccess() }.frame(width: 34, height: 34)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("NativeColumns").font(.headline)
-                        Text("0.18").font(.caption).foregroundStyle(.secondary)
+                        Text("0.19").font(.caption).foregroundStyle(.secondary)
                     }
                 }.padding(.bottom, 18)
                 ForEach(SectionName.allCases, id: \.self) { page in
@@ -106,6 +106,8 @@ struct SettingsView: View {
             permissions
         } else {
             SettingsGroup("Modo del escritorio") {
+                Toggle("Número en la barra de menús", isOn: $model.showSpaceNumber)
+                    .toggleStyle(.switch).controlSize(.small)
                 Picker(
                     "Modo",
                     selection: Binding(

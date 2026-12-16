@@ -1,5 +1,6 @@
 import AppKit
 import Columns
+import SwiftUI
 
 @MainActor
 final class FocusMonitor: NSObject {
@@ -27,15 +28,69 @@ final class FocusMonitor: NSObject {
 
     private var status: NSStatusItem?
 
+    private let controls = ControlPanel()
+    private var glyph: MenuGlyph?
+    var frames: (UInt64) -> [UInt32:CGRect] = { _ in [:] }
+    var quickCommand: ((Command) -> Void)?
+    var jump: ((SavedWindow) -> Void)?
+
+    @objc private func menuClick(_ sender: NSStatusBarButton) {
+        let event = NSApp.currentEvent
+        if event?.type == .rightMouseUp || event?.modifierFlags.contains(.control) == true {
+            show()
+            return
+        }
+        if event?.modifierFlags.contains(.option) == true {
+            controls.dismiss()
+            preferences.toggle?()
+            return
+        }
+        if controls.isVisible { controls.dismiss(); return }
+        refresh()
+        let desktop = Desktop.current()
+        let trusted = AXIsProcessTrusted()
+        let windows = trusted ? desktop.map { Window.scan($0) } ?? [] : []
+        let focus = trusted ? Window.focusedID() : nil
+        let items = windows.map { MenuWindow(record:$0.record, name:$0.app.localizedName ?? "Ventana", icon:$0.app.icon) }
+        let live = Set(items.map(\.id))
+        let map = desktop.flatMap { desk -> Diagram? in
+            guard var strip = layout(desk.id) else { return nil }
+            strip.update(windows:strip.order.filter(live.contains), focused:focus)
+            return strip.diagram(frames:frames(desk.id))
+        }
+        let number = SpaceInfo.list().first(where: { $0.current })?.number
+        let view = ControlView(number:number, trusted:trusted, available:desktop != nil,
+                               diagram:map, windows:items, focus:focus, accent:Color(nsColor:preferences.accent.color)) {
+            [weak self] action in
+            guard let self else { return }
+            self.controls.dismiss()
+            switch action {
+            case .settings: self.show()
+            case .focus(let item): self.jump?(item)
+            case .command(let command):
+                if command != .quit {
+                    guard let desktop, Desktop.currentID() == desktop.id,
+                          command == .toggleLayout || Window.focusedID() == focus else { NSSound.beep(); return }
+                }
+                self.quickCommand?(command)
+            }
+        }
+        controls.present(view,from:sender)
+    }
+
     @objc func togglePanel() {
+        controls.dismiss()
         if panel.isVisible { panel.close() } else { show() }
     }
 
     func start() {
-        status = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        status = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         if let button = status?.button {
             button.target = self
-            button.action = #selector(togglePanel)
+            button.action = #selector(menuClick(_:))
+            button.sendAction(on:[.leftMouseUp,.rightMouseUp])
+            button.imagePosition = .imageLeading
+            button.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         }
         preferences.redraw = { [weak self] in self?.refresh() }
         let center = NSWorkspace.shared.notificationCenter
@@ -51,6 +106,7 @@ final class FocusMonitor: NSObject {
     }
 
     func show() {
+        controls.dismiss()
         panel.orderFrontRegardless()
         preferences.verifyAccess()
     }
@@ -72,11 +128,13 @@ final class FocusMonitor: NSObject {
     }
 
     @objc private func activated() {
+        controls.dismiss()
         border.orderOut(nil)
         schedule()
     }
 
     @objc private func changed() {
+        controls.dismiss()
         border.orderOut(nil)
         schedule(after: 0.12)
     }
@@ -139,14 +197,25 @@ final class FocusMonitor: NSObject {
         let tiled = trusted && active
         let mode = tiled ? "Tiling" : "Flotante"
         let panelTitle = "NativeColumns · " + mode + " · " + statusText
-        if let button = status?.button {
-            let label = panelTitle + " (⌃⌥,)"
-            if button.toolTip != label {
-                button.image = NSImage(systemSymbolName: tiled ? "rectangle.split.3x1" : "rectangle.on.rectangle",
-                                       accessibilityDescription: label)
-                button.image?.isTemplate = true
-                button.title = button.image == nil ? (tiled ? "T" : "F") : ""
-                button.toolTip = label
+        var focusedID: UInt32?
+        defer {
+            if let button = status?.button {
+                let current = preferences.spaces.first { $0.id == desktop?.id }
+                let label = current.map { "Escritorio \($0.number) · " } ?? ""
+                let number = preferences.showSpaceNumber ? current.map { " \($0.number)" } ?? "" : ""
+                let next = MenuGlyph(diagram:desktop.flatMap { strip?.diagram(frames:frames($0.id)) },
+                                     focus:focusedID, trusted:trusted, available:desktop != nil)
+                if next != glyph {
+                    if controls.isVisible { controls.dismiss() }
+                    button.image = next.image()
+                    glyph = next
+                }
+                if button.title != number { button.title = number }
+                let tip = label + panelTitle + "\nClic derecho para configurar · ⌥ clic para alternar modo"
+                if button.toolTip != tip {
+                    button.toolTip = tip
+                    button.setAccessibilityLabel(label + panelTitle)
+                }
             }
         }
         if panel.title != panelTitle { panel.title = panelTitle }
@@ -176,12 +245,13 @@ final class FocusMonitor: NSObject {
         let ax = focusedWindow(owner)
         let title = panel.isVisible ? ax.flatMap { attribute($0, kAXTitleAttribute) as? String } ?? "" : ""
         if preferences.title != title { preferences.title = title }
-        guard let desktop, preferences.outline || panel.isVisible
-        else { border.orderOut(nil); return }
 
         var id: UInt32 = 0
         if let ax, let symbol = windowID,
            unsafeBitCast(symbol, to: AXID.self)(ax, &id) != 0 { id = 0 }
+        if id != 0, strip?.order.contains(id) == true { focusedID = id }
+        guard let desktop, preferences.outline || panel.isVisible
+        else { border.orderOut(nil); return }
         fallback = (active || panel.isVisible) && (id == 0 || observer == nil)
         // WindowServer returns visible windows front to back, even without AX.
         let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0)
