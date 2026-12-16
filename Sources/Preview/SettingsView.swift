@@ -34,7 +34,7 @@ struct SettingsView: View {
                     AppDragIcon { model.verifyAccess() }.frame(width: 34, height: 34)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("NativeColumns").font(.headline)
-                        Text("0.16").font(.caption).foregroundStyle(.secondary)
+                        Text("0.17").font(.caption).foregroundStyle(.secondary)
                     }
                 }.padding(.bottom, 18)
                 ForEach(SectionName.allCases, id: \.self) { page in
@@ -247,6 +247,40 @@ struct SettingsView: View {
                 Stepper("Grosor  \(model.thickness) pt", value: $model.thickness, in: 1...5).fixedSize()
             }.disabled(!model.outline).opacity(model.outline ? 1 : 0.45)
 
+            if model.outline {
+                Divider()
+                HStack {
+                    Text("Radio de esquina")
+                    Spacer()
+                    Picker("Radio de esquina", selection: $model.automaticRadius) {
+                        Text("Automático").tag(true)
+                        Text("Manual").tag(false)
+                    }.labelsHidden().pickerStyle(.segmented).frame(width: 195)
+                }
+                if !model.automaticRadius {
+                    HStack {
+                        Slider(value: Binding(get: { Double(model.manualRadius) },
+                                              set: { model.manualRadius = Int($0) }), in: 0...48, step: 1)
+                            .accessibilityLabel("Radio en puntos")
+                        Text("\(model.manualRadius) pt").monospacedDigit().frame(width: 45)
+                    }
+                }
+                HStack {
+                    Text("Curvatura")
+                    Spacer()
+                    Picker("Curvatura", selection: $model.continuousCorners) {
+                        Text("Continua").tag(true)
+                        Text("Circular").tag(false)
+                    }.labelsHidden().pickerStyle(.segmented).frame(width: 195)
+                }
+                Stepper(value: $model.borderGap, in: 0...8) {
+                    HStack {
+                        Text("Separación del borde")
+                        Spacer()
+                        Text("\(model.borderGap) pt").monospacedDigit()
+                    }
+                }
+            }
             Text("Solo se muestra con varias ventanas en tiling.").font(.callout).foregroundStyle(.secondary)
         }
     }

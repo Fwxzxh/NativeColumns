@@ -60,12 +60,12 @@ public struct Journal: Codable {
 }
 
 public enum OutlineGeometry {
-    public static func bounds(_ frame: CGRect, screen: CGRect, width: CGFloat) -> CGRect? {
-        guard (1...5).contains(width), frame.width > 0, frame.height > 0 else { return nil }
+    public static func bounds(_ frame: CGRect, screen: CGRect, width: CGFloat, gap: CGFloat = 0) -> CGRect? {
+        guard (1...5).contains(width), (0...8).contains(gap), frame.width > 0, frame.height > 0 else { return nil }
         let converted = CGRect(x: frame.minX, y: screen.maxY - frame.maxY,
                                width: frame.width, height: frame.height)
         guard converted.intersects(screen) else { return nil }
-        let margin = screen.contains(converted.insetBy(dx: -width, dy: -width)) ? width : 0
+        let margin = width + gap
         return converted.insetBy(dx: -margin, dy: -margin)
     }
 }

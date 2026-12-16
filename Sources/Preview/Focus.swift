@@ -208,7 +208,7 @@ final class FocusMonitor: NSObject {
                 return row["kCGWindowNumber"] as? UInt32
             })
             if trusted, id != 0, strip?.showsFocusBorder(for: id, mode: result.mode, onScreen: visible) == true {
-                border.draw(frame, preferences: preferences)
+                border.draw(frame, id: id, owner: owner, preferences: preferences)
             } else {
                 border.orderOut(nil)
             }

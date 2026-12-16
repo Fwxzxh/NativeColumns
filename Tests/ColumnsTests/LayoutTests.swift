@@ -73,7 +73,7 @@ import Columns
     let screen = CGRect(x: 0, y: 0, width: 2560, height: 1440)
     let frame = CGRect(x: 12, y: 42, width: 1262, height: 1386)
     #expect(OutlineGeometry.bounds(frame, screen: screen, width: 3) == CGRect(x: 9, y: 9, width: 1268, height: 1392))
-    #expect(OutlineGeometry.bounds(screen, screen: screen, width: 3) == screen)
+    #expect(OutlineGeometry.bounds(screen, screen: screen, width: 3) == screen.insetBy(dx: -3, dy: -3))
     #expect(OutlineGeometry.bounds(frame.offsetBy(dx: 2560, dy: 0), screen: screen, width: 3) == nil)
 }
 

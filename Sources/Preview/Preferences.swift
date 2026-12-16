@@ -57,6 +57,18 @@ final class Preferences: ObservableObject {
     @Published var thickness = min(5, max(1, UserDefaults.standard.object(forKey: "thickness") as? Int ?? 3)) {
         didSet { UserDefaults.standard.set(thickness, forKey: "thickness"); redraw?() }
     }
+    @Published var automaticRadius = UserDefaults.standard.object(forKey: "automaticRadius") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(automaticRadius, forKey: "automaticRadius"); redraw?() }
+    }
+    @Published var manualRadius = min(48, max(0, UserDefaults.standard.object(forKey: "manualRadius") as? Int ?? 16)) {
+        didSet { UserDefaults.standard.set(manualRadius, forKey: "manualRadius"); redraw?() }
+    }
+    @Published var continuousCorners = UserDefaults.standard.object(forKey: "continuousCorners") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(continuousCorners, forKey: "continuousCorners"); redraw?() }
+    }
+    @Published var borderGap = min(8, max(0, UserDefaults.standard.integer(forKey: "borderGap"))) {
+        didSet { UserDefaults.standard.set(borderGap, forKey: "borderGap"); redraw?() }
+    }
     var redraw: (() -> Void)?
     var quit: (() -> Void)?
     @Published var config = WorkspaceConfig()

@@ -1,5 +1,11 @@
 # Historial de NativeColumns
 
+## 0.17 · 2026-12-15
+
+- Borde de foco adaptativo con lectura de las cuatro esquinas y caché por ventana, proceso y tamaño.
+- Nuevos controles de radio automático o manual, curvatura continua o circular y separación exterior.
+- Al tocar un límite de pantalla, el contorno mantiene su posición exterior en los lados visibles.
+
 ## 0.16 · 2026-12-15
 
 - Traslado de la ventana enfocada a un escritorio normal, con comprobación de pertenencia antes de actualizar la caché.
