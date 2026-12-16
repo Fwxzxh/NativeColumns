@@ -41,3 +41,29 @@ import Columns
     #expect(resolve(7,2,510,6,28) == 28)
     #expect(reads == 6)
 }
+
+@Test func focusEntranceDoesNotPulseOnRefresh() {
+    var state = FocusEntrance()
+    func focus(_ id: UInt32, _ time: Double, visible: Bool = true, owner: Int32 = 5) -> FocusEntrance.Effect? {
+        state.transition(id:id, owner:owner, visible:visible, time:time, style:.native, speed:1, reduceMotion:false)
+    }
+    #expect(focus(1,0,visible:false)?.duration == 0.18)
+    #expect(focus(1,0.05) == nil)
+    #expect(focus(2,0.1)?.rapid == true)
+    #expect(focus(1,0.15)?.duration == 0.075)
+    #expect(focus(1,0.5) == nil)
+    #expect(focus(1,0.6,owner:6)?.rapid == false)
+    #expect(focus(1,1,visible:false,owner:6)?.duration == 0.18)
+}
+
+@Test func outlineHonorsMotionPreferencesAndBoundsDuration() {
+    var state = FocusEntrance()
+    func enter(_ style: MotionStyle, _ speed: Double, _ time: Double, reduce: Bool = false) -> Double? {
+        state.transition(id:1, owner:2, visible:false, time:time, style:style,
+                         speed:speed, reduceMotion:reduce)?.duration
+    }
+    #expect(enter(.instant,1,0) == nil)
+    #expect(enter(.spring,1,1,reduce:true) == nil)
+    #expect(enter(.smooth,0.5,2) == 0.25)
+    #expect(enter(.native,1.5,3) == 0.12)
+}

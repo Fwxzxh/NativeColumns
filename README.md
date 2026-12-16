@@ -1,4 +1,4 @@
-# NativeColumns 0.17
+# NativeColumns 0.18
 
 Gestor experimental para macOS con un monitor y escritorios de Mission Control. El icono de la barra muestra columnas en tiling y dos ventanas superpuestas en flotante. Abre el panel desde el icono o con ⌃⌥,.
 
@@ -110,6 +110,10 @@ En Permisos, pulsa «Abrir Ajustes…» y arrastra el icono de NativeColumns del
 «Verificar de nuevo» consulta el permiso y actualiza el foco. La hora indica la última comprobación manual, apertura del panel o cambio de permiso detectado.
 
 El borde requiere Accesibilidad y solo aparece al enfocar una ventana organizada cuando hay al menos dos ventanas del mismo mosaico en el Space. También cuentan las filas apiladas. Se oculta durante el desplazamiento y en escritorios libres. Se puede apagar o cambiar entre cinco colores y grosores de 1 a 5 puntos. Se oculta en pantalla completa, en ventanas de otras capas y en escritorios no compatibles. El panel se puede cerrar sin salir de la app. Para recuperarlo pulsa el icono de tres columnas, usa ⌃ ⌥ , o vuelve a abrir NativeColumns en Finder.
+
+### Animación del foco
+
+En **Apariencia → Ventana en foco**, desactiva **Animar al cambiar el foco** para mantener el borde estático sin cambiar la animación de las columnas. Con el estilo Nativo a 1×, el trazo aparece fino y ligeramente iluminado y recupera su color y grosor en 180 ms. Si el foco vuelve a cambiar antes de 160 ms, solo se ajusta la opacidad durante 75 ms. El modo Instantáneo y Reducir movimiento desactivan el efecto.
 
 ### Ajustar el contorno
 

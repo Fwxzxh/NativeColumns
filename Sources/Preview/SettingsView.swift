@@ -34,7 +34,7 @@ struct SettingsView: View {
                     AppDragIcon { model.verifyAccess() }.frame(width: 34, height: 34)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("NativeColumns").font(.headline)
-                        Text("0.17").font(.caption).foregroundStyle(.secondary)
+                        Text("0.18").font(.caption).foregroundStyle(.secondary)
                     }
                 }.padding(.bottom, 18)
                 ForEach(SectionName.allCases, id: \.self) { page in
@@ -273,6 +273,9 @@ struct SettingsView: View {
                         Text("Circular").tag(false)
                     }.labelsHidden().pickerStyle(.segmented).frame(width: 195)
                 }
+                Toggle("Animar al cambiar el foco", isOn: $model.animateOutline)
+                    .toggleStyle(.switch).controlSize(.small)
+                    .disabled(reduceMotion || model.motionStyle == .instant)
                 Stepper(value: $model.borderGap, in: 0...8) {
                     HStack {
                         Text("Separación del borde")

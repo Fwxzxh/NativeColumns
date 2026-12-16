@@ -1,5 +1,11 @@
 # Historial de NativeColumns
 
+## 0.18 · 2026-12-15
+
+- Entrada del borde con variaciones breves de opacidad, grosor y color. Al navegar rápidamente se atenúa el efecto.
+- Control independiente en Apariencia para desactivar la animación del borde.
+- Menor espera al cambiar de aplicación dentro de un escritorio.
+
 ## 0.17 · 2026-12-15
 
 - Borde de foco adaptativo con lectura de las cuatro esquinas y caché por ventana, proceso y tamaño.

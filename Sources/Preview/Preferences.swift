@@ -43,13 +43,16 @@ final class Preferences: ObservableObject {
     @Published var available = false
     @Published var motionStyle = MotionStyle(rawValue: UserDefaults.standard.string(forKey: "motionStyle") ?? "")
         ?? (UserDefaults.standard.object(forKey: "animateScroll") as? Bool == false ? .instant : .native) {
-        didSet { UserDefaults.standard.set(motionStyle.rawValue, forKey: "motionStyle") }
+        didSet { UserDefaults.standard.set(motionStyle.rawValue, forKey: "motionStyle"); redraw?() }
     }
     @Published var motionSpeed = min(1.5, max(0.5, UserDefaults.standard.object(forKey: "motionSpeed") as? Double ?? 1)) {
         didSet { UserDefaults.standard.set(motionSpeed, forKey: "motionSpeed") }
     }
     @Published var outline = UserDefaults.standard.object(forKey: "outline") as? Bool ?? true {
         didSet { UserDefaults.standard.set(outline, forKey: "outline"); redraw?() }
+    }
+    @Published var animateOutline = UserDefaults.standard.object(forKey: "animateOutline") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(animateOutline, forKey: "animateOutline"); redraw?() }
     }
     @Published var accent = Accent(rawValue: UserDefaults.standard.string(forKey: "accent") ?? "") ?? .blue {
         didSet { UserDefaults.standard.set(accent.rawValue, forKey: "accent"); redraw?() }

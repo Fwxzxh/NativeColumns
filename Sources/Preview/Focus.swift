@@ -39,7 +39,7 @@ final class FocusMonitor: NSObject {
         }
         preferences.redraw = { [weak self] in self?.refresh() }
         let center = NSWorkspace.shared.notificationCenter
-        center.addObserver(self, selector: #selector(changed), name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        center.addObserver(self, selector: #selector(activated), name: NSWorkspace.didActivateApplicationNotification, object: nil)
         center.addObserver(self, selector: #selector(changed), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(changed), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(panelClosed), name: NSWindow.willCloseNotification, object: panel)
@@ -69,6 +69,11 @@ final class FocusMonitor: NSObject {
                 }
             }
         }
+    }
+
+    @objc private func activated() {
+        border.orderOut(nil)
+        schedule()
     }
 
     @objc private func changed() {

@@ -21,6 +21,53 @@ final class OutlineView: NSView {
 
     required init?(coder: NSCoder) { nil }
 
+    func cancelEntrance() {
+        for ring in rings { ring.removeAnimation(forKey: "focusEntrance") }
+    }
+
+    func animate(_ effect: FocusEntrance.Effect, style: MotionStyle, accent: NSColor) {
+        cancelEntrance()
+        let curve: CAMediaTimingFunction
+        switch style {
+        case .native: curve = CAMediaTimingFunction(name: .default)
+        case .smooth: curve = CAMediaTimingFunction(name: .easeInEaseOut)
+        case .spring: curve = CAMediaTimingFunction(controlPoints: 0.18, 0.85, 0.24, 1)
+        case .instant: return
+        }
+
+        for i in rings.indices where !clips[i].isHidden {
+            let ring = rings[i]
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = effect.rapid ? 0.78 : 0.32
+            fade.toValue = 1
+            fade.duration = effect.duration * 0.65
+            fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            var components: [CAAnimation] = [fade]
+            if !effect.rapid {
+                // A CALayer border grows inward from its outer rim. The model
+                // always holds the final width, so the stroke stays outside the app.
+                let weight = CABasicAnimation(keyPath: "borderWidth")
+                weight.fromValue = max(1 / ring.contentsScale, ring.borderWidth * 0.42)
+                weight.toValue = ring.borderWidth
+                weight.duration = effect.duration
+                weight.timingFunction = curve
+                components.append(weight)
+                if let light = accent.usingColorSpace(.sRGB)?.blended(withFraction: 0.23, of: .white) {
+                    let tint = CABasicAnimation(keyPath: "borderColor")
+                    tint.fromValue = light.cgColor
+                    tint.toValue = ring.borderColor
+                    tint.duration = effect.duration
+                    tint.timingFunction = curve
+                    components.append(tint)
+                }
+            }
+            let group = CAAnimationGroup()
+            group.animations = components
+            group.duration = effect.duration
+            ring.add(group, forKey: "focusEntrance")
+        }
+    }
+
     func render(size: CGSize, scale: CGFloat, radii: [CGFloat], thickness: CGFloat,
                 continuous: Bool, color: CGColor) {
         let uniform = radii.allSatisfy { $0 == radii[0] }
@@ -53,6 +100,7 @@ final class OutlineView: NSView {
 final class OutlinePanel: NSPanel {
     private let outline = OutlineView(frame: .zero)
     private var cache = CornerCache()
+    private var entrance = FocusEntrance()
     private struct Style: Equatable {
         let size: CGSize
         let scale: CGFloat
@@ -105,22 +153,21 @@ final class OutlinePanel: NSPanel {
                           width: width, continuous: preferences.continuousCorners,
                           color: preferences.accent.color.cgColor)
         if frame != bounds { setFrame(bounds, display: false) }
+        let reduced = !preferences.animateOutline || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let effect = entrance.transition(id: id, owner: owner, visible: isVisible,
+                                         time: CACurrentMediaTime(), style: preferences.motionStyle,
+                                         speed: preferences.motionSpeed, reduceMotion: reduced)
+        if applied != style || reduced || preferences.motionStyle == .instant {
+            outline.cancelEntrance()
+        }
         if applied != style {
             outline.render(size: style.size, scale: style.scale, radii: style.radii,
                            thickness: width, continuous: style.continuous, color: style.color)
             applied = style
         }
-        if !isVisible {
-            let fade = preferences.motionStyle != .instant && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-            alphaValue = fade ? 0 : 1
-            orderFrontRegardless()
-            if fade {
-                NSAnimationContext.runAnimationGroup { context in
-                    context.duration = 0.09
-                    context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                    animator().alphaValue = 1
-                }
-            }
+        if let effect {
+            outline.animate(effect, style: preferences.motionStyle, accent: preferences.accent.color)
         }
+        if !isVisible { orderFrontRegardless() }
     }
 }
