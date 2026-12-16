@@ -1,5 +1,10 @@
 # Historial de NativeColumns
 
+## 0.22 · 2026-12-15
+
+- Márgenes con vista previa de tres ventanas, controles deslizantes y ajuste de 1 pt. Arrastrar actualiza la vista previa y soltar aplica el cambio.
+- Opción para vincular los cuatro bordes sin modificar la separación entre ventanas.
+
 ## 0.21 · 2026-12-15
 
 - El indicador adaptable mide de 24 a 64 pt según las proporciones de la distribución y la pantalla. El panel mide de 332 a 400 pt.

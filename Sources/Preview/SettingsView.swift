@@ -34,7 +34,7 @@ struct SettingsView: View {
                     AppDragIcon { model.verifyAccess() }.frame(width: 34, height: 34)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("NativeColumns").font(.headline)
-                        Text("0.21").font(.caption).foregroundStyle(.secondary)
+                        Text("0.22").font(.caption).foregroundStyle(.secondary)
                     }
                 }.padding(.bottom, 18)
                 ForEach(SectionName.allCases, id: \.self) { page in
@@ -347,54 +347,6 @@ struct SpaceControls: View {
 
             Text("⌥⇧L cambia el escritorio actual.\n⌥⇧Espacio alterna solo la ventana en foco.")
                 .font(.caption).foregroundStyle(.secondary)
-        }
-    }
-}
-
-struct GapControls: View {
-    @ObservedObject var model: Preferences
-    private func row(_ name: String, _ key: String, _ value: Int) -> some View {
-        Stepper(
-            value: Binding(
-                get: { value },
-                set: { next in
-                    var copy = model.config.gaps
-                    if copy.set(key, next) { model.updateGaps?(copy) }
-                }), in: 0...80
-        ) {
-            HStack {
-                Text(name)
-                Spacer()
-                Text("\(value) pt").monospacedDigit()
-            }
-        }
-    }
-    var body: some View {
-        let g = model.config.gaps
-        VStack(alignment: .leading, spacing: 10) {
-            Text("Márgenes de tiling").font(.headline)
-            Text("Para todos los escritorios, desde el área útil de macOS.").font(.caption).foregroundStyle(
-                .secondary)
-            HStack(spacing: CGFloat(g.inner) * 0.45) {
-                ForEach(0..<2, id: \.self) { index in
-                    RoundedRectangle(cornerRadius: 5)
-                        .fill(Color.accentColor.opacity(index == 0 ? 0.78 : 0.32))
-                }
-            }
-            .padding(
-                EdgeInsets(
-                    top: CGFloat(g.top) * 0.45, leading: CGFloat(g.left) * 0.45,
-                    bottom: CGFloat(g.bottom) * 0.45, trailing: CGFloat(g.right) * 0.45)
-            )
-            .frame(height: 108).background(.quaternary, in: RoundedRectangle(cornerRadius: 8))
-            .accessibilityHidden(true)
-            row("Superior", "top", g.top)
-            row("Inferior", "bottom", g.bottom)
-            row("Izquierdo", "left", g.left)
-            row("Derecho", "right", g.right)
-            Divider()
-            row("Entre ventanas", "inner", g.inner)
-            Button("Restablecer a 12 pt") { model.updateGaps?(Gaps()) }
         }
     }
 }

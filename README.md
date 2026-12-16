@@ -1,4 +1,4 @@
-# NativeColumns 0.21
+# NativeColumns 0.22
 
 Gestor experimental para macOS con un monitor y escritorios de Mission Control. El icono de la barra de menús muestra la distribución y el número del escritorio actual. Haz clic para abrir el centro de control o usa ⌃⌥, para abrir Configuración.
 
@@ -47,6 +47,8 @@ En **Escritorios** elige el modo de cada Space. Se recuerda por identificador de
 Al pasar a flotante se guardan las columnas, las pilas, sus tamaños, el foco y el desplazamiento. Al volver a tiling se recuperan las ventanas que siguen abiertas en ese escritorio y se añaden las nuevas al final. Mientras se usa tiling se guarda además una copia tras 0.8 segundos de inactividad. La caché se guarda en frames.json y no vuelve a abrir aplicaciones. Las excepciones individuales se recuerdan para esa ventana.
 
 En **Márgenes** ajusta cada borde y la separación interior entre 0 y 80 pt. Los cinco valores empiezan en 12 pt y se aplican a todos los escritorios en tiling. El superior se cuenta desde el borde inferior de la barra de menús cuando está visible.
+
+Arrastra un control para ver el cambio en la miniatura. Al soltarlo se guarda y se aplica al escritorio. Las flechas ajustan de punto en punto. Con **Vincular bordes**, el siguiente ajuste de un borde se aplica a los cuatro. La separación entre ventanas sigue siendo independiente. **Restablecer a 12 pt** devuelve los cinco valores a su estado inicial.
 
 ## Agentes
 
