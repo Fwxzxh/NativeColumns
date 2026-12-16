@@ -1,4 +1,4 @@
-# NativeColumns 0.24
+# NativeColumns 0.25
 
 Gestor experimental para macOS con un monitor y escritorios de Mission Control. El icono de la barra de menús muestra la distribución y el número del escritorio actual. Haz clic para abrir el centro de control o usa ⌃⌥, para abrir Configuración.
 
@@ -180,7 +180,7 @@ Con dos ventanas en columnas contiguas, enfoca la derecha y pulsa **⌥⇧←** 
 - **⌃⌥T** recupera las proporciones de altura de Fit. Los ajustes individuales de altura solo funcionan en Fit.
 - **⌥⇧T** sigue restaurando las ventanas del escritorio.
 
-En la barra de menús, una columna con pestañas se representa como una sola ventana con una tira superior. La marca más intensa indica la pestaña seleccionada, incluso cuando el foco pasa a otra columna. Si hay muchas pestañas, la marca se desplaza sobre una línea continua. Al posar el puntero sobre el indicador se muestra la posición de la pestaña enfocada. Abre el menú y pulsa el icono de una pestaña en la miniatura para enfocarla.
+En la barra de menús, una columna con pestañas se representa como una sola ventana con una tira superior. La marca más intensa indica la pestaña seleccionada, incluso cuando el foco pasa a otra columna. Si hay muchas pestañas, la marca se desplaza sobre una línea continua. Al posar el puntero sobre el indicador se muestra la posición de la pestaña enfocada. Abre el menú y pulsa el icono de una pestaña en la miniatura para enfocarla. El pie de la miniatura indica la posición de la pestaña enfocada o de la que está bajo el puntero.
 
 La barra usa 40 pt sobre la columna y aparece con dos o más ventanas. Si una ventana necesita más altura de la disponible tras reservar ese espacio, se rechaza la activación. La selección y el modo se guardan con la distribución mientras las ventanas mantengan su identidad.
 

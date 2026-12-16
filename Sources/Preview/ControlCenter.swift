@@ -188,6 +188,10 @@ struct ControlView: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
+    private let cellInset: CGFloat = 3
+    private let tabHeight: CGFloat = 28
+    private let tabGap: CGFloat = 8
+
     private func preview(_ map: Diagram) -> some View {
         let size = map.previewSize
         let cells = map.cells(size: size, compact: false, focus: focus)
@@ -200,17 +204,23 @@ struct ControlView: View {
                 ZStack(alignment: .topLeading) {
                     ForEach(cells) { cell in
                         if let item = windows.first(where: { $0.id == cell.id }) {
-                            VStack(spacing: 0) {
-                                if !cell.tabs.isEmpty { tabStrip(cell) }
-                                tile(item, size: CGSize(width: cell.rect.width,
-                                    height: cell.rect.height - (cell.tabs.isEmpty ? 0 : 28)))
+                            let content = cell.rect.insetBy(dx: cellInset, dy: cellInset)
+                            let reserved = cell.tabs.isEmpty ? 0 : tabHeight + tabGap
+                            VStack(spacing: tabGap) {
+                                if !cell.tabs.isEmpty { tabStrip(cell, width: content.width) }
+                                tile(item, size: CGSize(width: content.width, height: content.height - reserved))
                             }.id(item.id)
                                 .position(x: cell.rect.midX, y: cell.rect.midY)
                         }
                     }
                     if let viewport = map.viewport(in: cells) {
-                        Capsule().fill(accent).frame(width: viewport.upperBound - viewport.lowerBound, height: 3)
-                            .position(x: (viewport.lowerBound + viewport.upperBound) / 2, y: size.height + 3)
+                        let length = viewport.upperBound - viewport.lowerBound
+                        Capsule().fill(.primary.opacity(0.09))
+                            .frame(width: size.width - 2 * cellInset, height: 3)
+                            .position(x: size.width / 2, y: size.height + 4)
+                            .allowsHitTesting(false)
+                        Capsule().fill(accent).frame(width: max(1, length - 2 * cellInset), height: 3)
+                            .position(x: (viewport.lowerBound + viewport.upperBound) / 2, y: size.height + 4)
                             .allowsHitTesting(false)
                     }
                 }.frame(width: size.width, height: size.height + 6)
@@ -221,10 +231,10 @@ struct ControlView: View {
                 Text(map.ids.count == 1 ? "1 ventana" : "\(map.ids.count) ventanas")
                 Text("·")
                 Text(map.count == 1 ? "1 columna" : "\(map.count) columnas")
-                if let id = hover ?? focus, map.tabMode(for: id) == true {
-                    Label("Pestañas", systemImage: "macwindow.on.rectangle").fixedSize()
+                Spacer(minLength: 4)
+                if let id = hover ?? focus, let tab = map.tabPosition(for: id) {
+                    Text("Pestaña \(tab.index) de \(tab.count)").monospacedDigit().fixedSize()
                 }
-                Spacer()
                 if let label = windows.first(where: { $0.id == (hover ?? focus) })?.name {
                     Text(label).lineLimit(1).foregroundStyle(.primary)
                 }
@@ -232,8 +242,9 @@ struct ControlView: View {
         }
     }
 
-    private func tabStrip(_ cell: DiagramCell) -> some View {
-        let width = max(26, (cell.rect.width - 6) / CGFloat(cell.tabs.count))
+    private func tabStrip(_ cell: DiagramCell, width: CGFloat) -> some View {
+        let inset: CGFloat = 3
+        let buttonWidth = max(24, (width - 2 * inset) / CGFloat(cell.tabs.count))
         return ScrollViewReader { reader in
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 0) {
@@ -247,12 +258,15 @@ struct ControlView: View {
                                     } else {
                                         Text(String(item.name.prefix(1)))
                                     }
-                                }.frame(width: width, height: 24)
-                                    .background(selected ? accent.opacity(0.22) :
-                                        Color.primary.opacity(hover == id ? 0.12 : 0.04),
-                                        in: RoundedRectangle(cornerRadius: 5))
-                                    .overlay(alignment: .bottom) {
-                                        if selected { Capsule().fill(accent).frame(height: 2).padding(.horizontal, 4) }
+                                }.frame(width: buttonWidth, height: tabHeight - 2 * inset)
+                                    .background {
+                                        let pill = RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                        if selected {
+                                            pill.fill(accent.opacity(0.22))
+                                                .overlay(pill.strokeBorder(accent.opacity(0.65)))
+                                        } else if hover == id {
+                                            pill.fill(.primary.opacity(0.09))
+                                        }
                                     }
                                     .contentShape(Rectangle())
                             }.buttonStyle(.plain).id(id).help(item.name).accessibilityLabel(item.name)
@@ -262,30 +276,35 @@ struct ControlView: View {
                     }
                 }
             }.onAppear { reader.scrollTo(cell.id, anchor: .center) }
-        }.frame(width: cell.rect.width - 6, height: 24).padding(.vertical, 2)
+        }
+        .padding(inset).frame(width: width, height: tabHeight)
+        .background(.primary.opacity(0.055), in: RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).strokeBorder(.primary.opacity(0.10)))
     }
 
     private func tile(_ item: MenuWindow, size: CGSize) -> some View {
         let active = focus == item.id
-        let edge = min(28, size.height - 11, size.width - 11)
+        let edge = min(28, size.height - 6, size.width - 6)
+        let surface = RoundedRectangle(cornerRadius: 9, style: .continuous)
+        let tint = active ? accent : Color.primary
+        let hovered = hover == item.id
         return Button {
             perform(.focus(item.record))
         } label: {
             VStack(spacing: 4) {
                 if let icon = item.icon { Image(nsImage: icon).resizable().frame(width: edge, height: edge) }
-                if size.height > 58 && size.width > 55 {
+                if size.height > 53 && size.width > 50 {
                     Text(item.name).font(.caption.weight(.medium)).lineLimit(1)
                 }
-            }.padding(.horizontal, 3).frame(width: size.width - 5, height: size.height - 5)
-                .background(
-                    active ? accent.opacity(0.19) : Color.primary.opacity(hover == item.id ? 0.14 : 0.06),
-                    in: RoundedRectangle(cornerRadius: 8)
-                )
-                .overlay(
-                    RoundedRectangle(cornerRadius: 8).strokeBorder(
-                        active ? accent : Color.primary.opacity(hover == item.id ? 0.4 : 0.12),
-                        lineWidth: active ? 2 : 1)
-                )
+            }.padding(.horizontal, 3).frame(width: size.width, height: size.height)
+                .background {
+                    surface.fill(LinearGradient(
+                        colors: [tint.opacity(active ? 0.21 : 0.085), tint.opacity(active ? 0.12 : 0.045)],
+                        startPoint: .top, endPoint: .bottom))
+                    if hovered { surface.fill(tint.opacity(0.06)) }
+                }
+                .overlay(surface.strokeBorder(tint.opacity(active ? 0.92 : (hovered ? 0.35 : 0.13)),
+                                              lineWidth: active ? 1.5 : 1))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).onHover { hover = $0 ? item.id : nil }
             .help("Enfocar \(item.name)").accessibilityLabel(item.name)

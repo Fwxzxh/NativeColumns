@@ -1,5 +1,10 @@
 # Historial de NativeColumns
 
+## 0.25 · 2026-12-16
+
+- La miniatura del centro de control deja 8 pt entre las pestañas y su ventana. La selección se resalta dentro de la tira y el pie muestra la posición de la pestaña.
+- Se ajustaron los contornos, el contraste y el indicador de la parte visible de la distribución.
+
 ## 0.24 · 2026-12-16
 
 - El indicador de la barra de menús distingue las columnas de pestañas de las filas de Fit en los modos Adaptable y Compacto.
