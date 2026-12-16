@@ -1,0 +1,59 @@
+import Foundation
+
+// WindowServer and Accessibility can report different subsets during a Space change.
+// A complete scan is always usable immediately, even after a partial one.
+public struct SpaceScan {
+    private var space: UInt64?
+    private var absent: Set<UInt32> = []
+    private var since: TimeInterval = 0
+    private struct Recovery {
+        let snapshot: LayoutSnapshot
+        let ids: Set<UInt32>
+        let expires: TimeInterval
+    }
+    private var recovery: [UInt64: Recovery] = [:]
+
+    public init() {}
+
+    private var confirmed = false
+    public private(set) var needsFollowUp = false
+
+    public mutating func resetObservation() {
+        space = nil
+        absent = []
+        confirmed = false
+        needsFollowUp = false
+    }
+
+    public mutating func shouldWait(space id: UInt64, reference: LayoutSnapshot?,
+                                    live: [SavedWindow], excluding: Set<UInt32>,
+                                    now: TimeInterval) -> Bool {
+        needsFollowUp = false
+        recovery = recovery.filter { $0.value.expires > now }
+        guard let reference else { resetObservation(); return false }
+        let visible = Set(live.map(\.id))
+        let missing = reference.windowIDs.subtracting(visible).subtracting(excluding)
+        guard !missing.isEmpty else { resetObservation(); return false }
+        if space != id || missing != absent {
+            space = id
+            absent = missing
+            since = now
+            confirmed = false
+        }
+        guard now - since >= 0.6 else { return true }
+        guard !confirmed else { return false }
+        confirmed = true
+        needsFollowUp = true
+        // Real closes must eventually reflow. Keep a short-lived copy for slow apps.
+        recovery[id] = Recovery(snapshot: reference, ids: missing, expires: now + 15)
+        return false
+    }
+
+    public func reinsert(in strip: inout Strip, space: UInt64, live: [SavedWindow], now: TimeInterval) {
+        guard let previous = recovery[space], previous.expires > now,
+              let original = previous.snapshot.survivingLayout(live) else { return }
+        for id in original.order where previous.ids.contains(id) {
+            strip.insertMissing(id, from: original)
+        }
+    }
+}

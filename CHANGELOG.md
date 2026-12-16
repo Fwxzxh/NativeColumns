@@ -1,5 +1,10 @@
 # Historial de NativeColumns
 
+## 0.26 · 2026-12-16
+
+- Al cambiar de escritorio, se cancelan las sincronizaciones anteriores. Si faltan ventanas conocidas, NativeColumns espera 0.6 s de ausencia estable antes de reorganizar la distribución. Las lecturas completas se aplican de inmediato.
+- Una copia temporal por escritorio permite recuperar durante 15 s la posición y el ancho de las ventanas que reaparecen con la misma identidad. Se excluyen las ventanas separadas manualmente.
+
 ## 0.25 · 2026-12-16
 
 - La miniatura del centro de control deja 8 pt entre las pestañas y su ventana. La selección se resalta dentro de la tira y el pie muestra la posición de la pestaña.

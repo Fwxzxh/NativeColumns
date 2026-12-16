@@ -42,6 +42,7 @@ public struct WorkspaceConfig: Codable, Equatable, Sendable {
 public struct LayoutSnapshot: Codable {
     private let strip: Strip
     private let members: [SavedWindow]
+    var windowIDs: Set<UInt32> { Set(members.map(\.id)) }
     public init(_ layout: Strip, members: [SavedWindow]) {
         strip = layout
         self.members = members.filter { layout.order.contains($0.id) }

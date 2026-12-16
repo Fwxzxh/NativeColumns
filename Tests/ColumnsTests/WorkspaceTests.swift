@@ -57,3 +57,60 @@ private func member(_ id: UInt32, launch: Double = 1) -> SavedWindow {
     let invalid = gaps.set("top", 81)
     #expect(!invalid && gaps.top == 0)
 }
+
+@Test func partialSpaceFramesDoNotReorderOrResetFullWidth() {
+    var strip = Strip()
+    strip.update(windows: [1,2,3,4], focused: 1)
+    _ = strip.navigate(.fullWidth, from: 1)
+    _ = strip.navigate(.moveLeft, from: 3)
+    _ = strip.navigate(.toggleTabs, from: 3)
+    let original = LayoutSnapshot(strip, members: strip.order.map { member($0) })
+    var scan = SpaceScan()
+    let scans: [[UInt32]] = [[], [2,4], [3,2,4], [3,2,4,1]]
+    for (i, ids) in scans.enumerated() {
+        let wait = scan.shouldWait(space: 4, reference: original, live: ids.map { member($0) },
+                                   excluding: [], now: Double(i) * 0.21)
+        #expect(wait == (i < 3))
+        if !wait { strip.update(windows: ids, focused: 1) }
+    }
+    #expect(strip.order == [1,2,3,4])
+    #expect(strip.tabGroups.first?.ids == [2,3])
+    let frames = strip.allFrames(in: screen, minimums: [1:.zero,2:.zero,3:.zero,4:.zero], focus: 1)
+    #expect(frames[1]?.width == 2536)
+}
+
+@Test func confirmedCloseReflowsAndSlowWindowCanRecover() {
+    var strip = Strip()
+    strip.update(windows: [1,2,3], focused: 1)
+    _ = strip.navigate(.fullWidth, from: 1)
+    let original = LayoutSnapshot(strip, members: strip.order.map { member($0) })
+    let rest = [member(3), member(2)]
+    var scan = SpaceScan()
+    #expect(scan.shouldWait(space: 4, reference: original, live: rest, excluding: [], now: 0) == true)
+    #expect(scan.shouldWait(space: 4, reference: original, live: rest, excluding: [], now: 0.65) == false)
+    #expect(scan.needsFollowUp)
+    #expect(scan.shouldWait(space: 4, reference: original, live: rest, excluding: [], now: 2.15) == false)
+    #expect(!scan.needsFollowUp)
+    strip.update(windows: [3,2], focused: 2)
+    #expect(strip.order == [2,3])
+    var reused = strip
+    scan.reinsert(in: &reused, space: 4, live: rest + [member(1, launch: 2)], now: 1)
+    #expect(reused.order == [2,3])
+    scan.reinsert(in: &reused, space: 4, live: rest + [member(1)], now: 17)
+    #expect(reused.order == [2,3])
+    scan.reinsert(in: &strip, space: 4, live: rest + [member(1)], now: 3)
+    #expect(strip.order == [1,2,3])
+    let frames = strip.allFrames(in: screen, minimums: [1:.zero,2:.zero,3:.zero], focus: 1)
+    #expect(frames[1]?.width == 2536)
+}
+
+@Test func switchingSpacesResetsMissingWindowObservationAndSkipsFloating() {
+    var strip = Strip()
+    strip.update(windows: [1,2], focused: 1)
+    let original = LayoutSnapshot(strip, members: [member(1),member(2)])
+    var scan = SpaceScan()
+    #expect(scan.shouldWait(space: 4, reference: original, live: [member(2)], excluding: [], now: 0) == true)
+    scan.resetObservation()
+    #expect(scan.shouldWait(space: 4, reference: original, live: [member(2)], excluding: [], now: 5) == true)
+    #expect(scan.shouldWait(space: 4, reference: original, live: [member(2)], excluding: [1], now: 5.1) == false)
+}

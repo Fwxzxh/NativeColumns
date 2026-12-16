@@ -75,6 +75,9 @@ final class Manager: NSObject, NSApplicationDelegate {
     private var observing: Set<pid_t> = []
     private var observers: [AXObserver] = []
     private var retries = 0
+    private var scan = SpaceScan()
+    private var scanRetry: DispatchWorkItem?
+    private var spaceSync: DispatchWorkItem?
     private var lastIDs: [UInt32] = []
     private var lastSpace: UInt64?
     private static let signature: UInt32 = 0x4E434F4C
@@ -264,6 +267,10 @@ final class Manager: NSObject, NSApplicationDelegate {
     }
 
     @objc private func spaceChanged() {
+        spaceSync?.cancel()
+        scanRetry?.cancel()
+        scan.resetObservation()
+        retries = 0
         unregister(.toggleFloating)
         monitor.preferences.spaces = SpaceInfo.list()
         timer?.cancel()
@@ -273,9 +280,12 @@ final class Manager: NSObject, NSApplicationDelegate {
         animation.cancel()
         navigation(false)
         lastSpace = nil
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+        let work = DispatchWorkItem { [weak self] in
+            self?.spaceSync = nil
             self?.syncNavigation()
         }
+        spaceSync = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
     }
 
     @objc private func focusChanged() {
@@ -348,6 +358,8 @@ final class Manager: NSObject, NSApplicationDelegate {
     }
 
     private func restore(_ desktop: Desktop, _ windows: [Window]) {
+        scanRetry?.cancel()
+        scan.resetObservation()
         snapshot(desktop.id)
         unregister(.toggleFloating)
         cache = nil
@@ -373,7 +385,7 @@ final class Manager: NSObject, NSApplicationDelegate {
             return
         }
         if command == .quit { quit(); return }
-        guard !movingWindow else { return }
+        guard !movingWindow, command != nil || spaceSync == nil else { return }
         defer { if command != nil { monitor.schedule(after: 0.12) } }
         guard AXIsProcessTrusted(), let desktop = Desktop.current() else {
             navigation(false)
@@ -412,6 +424,8 @@ final class Manager: NSObject, NSApplicationDelegate {
             windows = Window.scan(desktop) { pending = true }
             if eventTime != nil { Performance.shared.scans += 1 }
         }
+        // The Space may have changed while waiting for AX responses.
+        guard cached != nil || Desktop.currentID() == desktop.id else { return }
         if command == .toggleFloating {
             guard let focused = Window.focusedID(), let w = windows.first(where: { $0.id == focused }),
                   let layout = layouts[desktop.id], Desktop.current()?.id == desktop.id else { return }
@@ -440,6 +454,27 @@ final class Manager: NSObject, NSApplicationDelegate {
             return
         }
         windows.removeAll { w in journal.exceptions?.contains { $0.matches(w.record) } == true }
+        if cached == nil {
+            let space = desktop.id
+            let reference = layouts[space].map {
+                LayoutSnapshot($0, members: journal.entries.filter { $0.space == space })
+            } ?? journal.snapshots?[space]
+            let exceptions = Set((journal.exceptions ?? []).filter { $0.space == space }.map(\.id))
+            scanRetry?.cancel()
+            let waiting = scan.shouldWait(space: space, reference: reference, live: windows.map(\.record),
+                                          excluding: exceptions, now: ProcessInfo.processInfo.systemUptime)
+            if waiting || scan.needsFollowUp {
+                // Check once more after a confirmed absence: a late AX window may not send a creation event.
+                let work = DispatchWorkItem { [weak self] in
+                    guard let self, Desktop.currentID() == space else { return }
+                    if waiting { self.syncNavigation() }
+                    else { self.run(nil) }
+                }
+                scanRetry = work
+                DispatchQueue.main.asyncAfter(deadline: .now() + (waiting ? 0.21 : 1.5), execute: work)
+                if waiting { return }
+            }
+        }
         if command == .tile && windows.isEmpty && (!pending || retry >= 3) {
             monitor.tabs.clear()
             layouts[desktop.id] = Strip()
@@ -486,7 +521,11 @@ final class Manager: NSObject, NSApplicationDelegate {
         let initial = layouts[desktop.id] == nil
             ? windows.sorted { $0.record.frame.minX < $1.record.frame.minX }.map(\.id) : ids
         var focus = recalled?.current ?? front
-        if cached == nil { strip.update(windows: initial, focused: focus) }
+        if cached == nil {
+            scan.reinsert(in: &strip, space: desktop.id, live: windows.map(\.record),
+                          now: ProcessInfo.processInfo.systemUptime)
+            strip.update(windows: initial, focused: focus)
+        }
         let gaps = settings.gaps
         let area = gaps.container(desktop.area)
         // Arrow-only navigation keeps its existing fast path.

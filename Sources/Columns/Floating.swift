@@ -34,7 +34,7 @@ extension Journal {
 
 extension Strip {
     /// Prefer surviving row neighbors, then column neighbors. Preserve all intervening edits.
-    fileprivate mutating func insertMissing(_ id: UInt32, from source: Strip) {
+    mutating func insertMissing(_ id: UInt32, from source: Strip) {
         guard !order.contains(id),
               let index = source.columns.firstIndex(where: { $0.ids.contains(id) }),
               let row = source.columns[index].ids.firstIndex(of: id) else { return }
