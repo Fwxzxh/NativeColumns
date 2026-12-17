@@ -715,12 +715,14 @@ final class Manager: NSObject, NSApplicationDelegate {
         let initial = layouts[desktop.id] == nil
             ? windows.sorted { $0.record.frame.minX < $1.record.frame.minX }.map(\.id) : ids
         var focus = recalled?.current ?? front
+        var opening: UInt32?
         if cached == nil {
             scan.reinsert(in: &strip, space: desktop.id, live: windows.map(\.record),
                           now: ProcessInfo.processInfo.systemUptime)
             if reflow, eligible, !lastIDs.contains(focus),
                let arrival = windows.first(where: { $0.id == focus }),
                journal.original(for: arrival.record) == nil {
+                if !strip.order.contains(focus) { opening = focus }
                 strip.insertOpening(focus)
             }
             strip.update(windows: initial, focused: focus)
@@ -777,7 +779,7 @@ final class Manager: NSObject, NSApplicationDelegate {
         let animate = command != .tile && (reflow || travel != 0 || animation.isRunning)
         let config = monitor.preferences
         animation.apply(participants, frames: frames, desktop: desktop, travel: travel, reflow: reflow, arrivals: arrivals,
-                        style: animate ? config.motionStyle : .instant, speed: config.motionSpeed, eventTime: eventTime)
+                        opening: opening, style: animate ? config.motionStyle : .instant, speed: config.motionSpeed, eventTime: eventTime)
         monitor.tabs.prepare(strip, windows: participants)
         monitor.schedule()
         if let closed {

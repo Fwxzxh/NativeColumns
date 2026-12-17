@@ -156,3 +156,26 @@ private let minimums: [UInt32: CGSize] = [
     #expect(s.allFrames(in: area,minimums: minimums,focus: 1)[2]?.width == 2536)
     #expect(journal.resume([browser,second,record(1,x: 100,width: 1262)],in: area,minimums: minimums) == nil)
 }
+
+@Test func openingTracksScrollingAndResizingNeighbors() throws {
+    let right = CGRect(x: 1286, y: 42, width: 1262, height: 1386)
+    let left = right.offsetBy(dx: -1274, dy: 0)
+    let full = CGRect(x: 12, y: 42, width: 2536, height: 1386)
+    for neighbor in [right, full] {
+        let entry = try #require(ColumnPath.opening(target: right, area: area, neighbor: neighbor, destination: left))
+        let resize = try #require(ReflowPath(from: neighbor, to: left, in: area))
+        #expect(entry.frame(0).intersects(area))
+        for step in 0...100 {
+            let t = Double(step) / 100
+            let incoming = entry.frame(t)
+            #expect(incoming.size == right.size)
+            #expect(abs(incoming.minX - min(area.maxX - 5, resize.frame(t).maxX + 12)) <= 1)
+        }
+        #expect(entry.frame(1) == right)
+        let back = ColumnPath(current: entry.frame(0.35), target: right.offsetBy(dx: 1274, dy: 0),
+                              area: area, travel: 1274, interruptedX: entry.logicalX(0.35))
+        #expect(back.frame(0) == entry.frame(0.35))
+    }
+    #expect(ColumnPath.opening(target: right, area: area, neighbor: left, destination: left) == nil)
+    #expect(ColumnPath.opening(target: right, area: area, neighbor: right, destination: right) == nil)
+}

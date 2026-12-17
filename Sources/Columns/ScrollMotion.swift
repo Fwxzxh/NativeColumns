@@ -32,6 +32,18 @@ public struct ColumnPath {
         startX = abs(projected - current.minX) <= 2 ? expected : current.minX
     }
 
+    // Follow the trailing edge of the previous column, including when a
+    // single maximized tile shrinks to make room without scrolling.
+    public static func opening(target: CGRect, area: CGRect, neighbor: CGRect,
+                               destination: CGRect) -> ColumnPath? {
+        let shift = destination.maxX - neighbor.maxX
+        guard area.contains(target), neighbor.intersects(area), shift < -2,
+              destination.maxX <= target.minX, destination.maxX > area.minX else { return nil }
+        var start = target.offsetBy(dx: -shift, dy: 0)
+        start.origin.x = project(start.minX, width: start.width, area: area)
+        return ColumnPath(current: start, target: target, area: area, travel: shift, interruptedX: nil)
+    }
+
     // A small lip in the existing outer gap keeps each window discoverable by
     // WindowServer. More distant columns tuck behind the nearest edge.
     private static func project(_ x: CGFloat, width: CGFloat, area: CGRect) -> CGFloat {

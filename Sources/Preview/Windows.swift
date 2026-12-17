@@ -159,6 +159,26 @@ struct Window {
         return windows
     }
 
+    // Move before sizing so the staging rectangle cannot flash over the
+    // adjacent column. Some apps clamp offscreen resizes to the visible area.
+    func stageOpening(_ frame: CGRect, on desktop: Desktop) -> Bool {
+        if desktop.area.contains(frame) || frame.size == record.frame.size {
+            return place(frame, on: desktop)
+        }
+        let edge = CGRect(origin: frame.origin, size: record.frame.size)
+        guard place(edge, on: desktop) else { return false }
+        var size = frame.size
+        var actual = CGSize.zero
+        if let value = AXValueCreate(.cgSize, &size),
+           AXUIElementSetAttributeValue(ax, kAXSizeAttribute as CFString, value) == .success,
+           let read = attribute(ax, kAXSizeAttribute), CFGetTypeID(read) == AXValueGetTypeID(),
+           AXValueGetValue(read as! AXValue, .cgSize, &actual),
+           abs(actual.width - size.width) <= 1, abs(actual.height - size.height) <= 1 {
+            return true
+        }
+        return place(frame, on: desktop, from: edge)
+    }
+
     func place(_ frame: CGRect, on desktop: Desktop, from previous: CGRect? = nil) -> Bool {
         let current = previous ?? record.frame
         if current == frame { return true }

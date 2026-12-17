@@ -37,7 +37,7 @@ final class ScrollAnimation: NSObject {
 
     func apply(_ windows: [Window], frames: [UInt32: CGRect], desktop: Desktop,
                travel: CGFloat, reflow: Bool, arrivals: Set<UInt32>,
-               style: MotionStyle, speed: Double, eventTime: Double?) {
+               opening: UInt32?, style: MotionStyle, speed: Double, eventTime: Double?) {
         let animate = style != .instant && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let resizing = slides.contains { $0.resize != nil }
         let carry = !resizing && self.desktop?.id == desktop.id ? velocity : nil
@@ -61,10 +61,19 @@ final class ScrollAnimation: NSObject {
             let path = ColumnPath(current: start, target: target, area: desktop.area,
                                   travel: travel, interruptedX: interrupted[window.id])
             let end = path.frame(1)
-            // AppKit may still be performing its opening animation. Send a single
-            // placement instead of interpolating from a transient launch rectangle.
+            // Size the new window once. Only its position follows the shared
+            // display link, never the transient size of AppKit's opening frame.
             if arrivals.contains(window.id) {
-                if start != end { _ = window.place(end, on: desktop) }
+                if animate, screen != nil, opening == window.id, NSEvent.pressedMouseButtons == 0,
+                   let neighbor = windows.filter({ !arrivals.contains($0.id) &&
+                       (frames[$0.id]?.maxX ?? .infinity) <= target.minX
+                   }).max(by: { (frames[$0.id]?.maxX ?? 0) < (frames[$1.id]?.maxX ?? 0) }),
+                   let destination = frames[neighbor.id],
+                   let entry = ColumnPath.opening(target: target, area: desktop.area,
+                                                  neighbor: neighbor.record.frame, destination: destination),
+                   window.stageOpening(entry.frame(0), on: desktop) {
+                    slides.append(Slide(window: window, path: entry, resize: nil, last: entry.frame(0)))
+                } else if start != end { _ = window.place(end, on: desktop) }
                 continue
             }
             if animate, screen != nil, reflow,

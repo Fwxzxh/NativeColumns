@@ -1,5 +1,10 @@
 # Historial de NativeColumns
 
+## 0.32 · 2026-12-16
+
+- Al abrir una ventana enfocada a la derecha, su entrada sigue el borde de la columna que se desplaza o se estrecha para darle espacio. Usa la curva y la velocidad de desplazamiento configuradas.
+- Si ya hay espacio, el estilo es instantáneo o macOS tiene activado Reducir movimiento, la ventana se coloca directamente.
+
 ## 0.31 · 2026-12-16
 
 - La primera ventana de una aplicación recibe prioridad al aparecer. NativeColumns consulta los atributos de Accesibilidad en grupo y prepara los títulos e iconos de las pestañas después de solicitar la posición de la nueva ventana.
