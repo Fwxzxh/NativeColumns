@@ -1,4 +1,4 @@
-# NativeColumns 0.32
+# NativeColumns 0.33
 
 Gestor experimental para macOS con un monitor y escritorios de Mission Control. El icono de la barra de menús muestra la distribución y el número del escritorio actual. Haz clic para abrir el centro de control o usa ⌃⌥, para abrir Configuración.
 
@@ -168,6 +168,8 @@ La detección usa consultas privadas opcionales de SkyLight. Si fallan, se usa u
 El panel indica la clasificación de la ventana enfocada y el motivo. «Columnas» indica que la ventana es compatible. Solo se organiza al activar el escritorio. Las ventanas flotantes conservan su marco y quedan sin borde. Las ignoradas quedan fuera del diseño y del borde. En un escritorio activo se reintenta la detección de ventanas pendientes hasta tres veces.
 
 Ajustes del Sistema, Calculadora, Photo Booth, Simulador, Compartir Pantalla y Remote Desktop flotan. Se filtran capas superpuestas y ventanas secundarias. La detección de vídeo flotante por título se limita a navegadores conocidos y títulos en español e inglés. El panel ofrece una estimación parcial sin permiso de Accesibilidad.
+
+En Ardia, NativeColumns identifica las solicitudes de passkey de Bitwarden por su altura de 570 puntos y su ancho de 380, 480 o 600 puntos. La ventana flota si el título contiene «Bitwarden», es «Ardia» o todavía está vacío. Es una heurística y puede coincidir con otra ventana de esas dimensiones. La regla no guarda títulos ni consulta el contenido de la página.
 
 Los mínimos de 13 aplicaciones se definen en Sources/Columns/Rules/AppSizeConstraints.swift. Para las demás se usan 400 × 250 puntos. Cada columna respeta el mínimo de sus ventanas, aunque una vecina quede parcialmente visible. Si una ventana no cabe ni sola, queda flotante.
 

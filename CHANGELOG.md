@@ -1,5 +1,9 @@
 # Historial de NativeColumns
 
+## 0.33 · 2026-12-16
+
+- NativeColumns deja flotantes las solicitudes de passkey de Bitwarden en Ardia que coinciden con el tamaño del panel y tienen un título compatible o aún no disponible.
+
 ## 0.32 · 2026-12-16
 
 - Al abrir una ventana enfocada a la derecha, su entrada sigue el borde de la columna que se desplaza o se estrecha para darle espacio. Usa la curva y la velocidad de desplazamiento configuradas.

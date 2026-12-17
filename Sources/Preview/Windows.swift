@@ -44,15 +44,19 @@ struct Window {
     var minimum: CGSize { AppSizeConstraints.minimum(app.bundleIdentifier ?? "") }
 
     static func decision(_ app: NSRunningApplication, _ ax: AXUIElement?, layer: Int,
-                         area: CGRect) -> Decision {
+                         area: CGRect, size: CGSize) -> Decision {
         var facts = WindowFacts(app.bundleIdentifier ?? "")
         facts.layer = layer
+        facts.size = size
         if let ax {
             // Fetch classification attributes in one IPC round trip per window.
             // AX returns an error value in place of each unsupported attribute.
             var keys = [kAXRoleAttribute, kAXSubroleAttribute, kAXModalAttribute,
                         kAXMinimizedAttribute, "AXFullScreen", kAXParentAttribute]
-            if WindowRules.browser(facts.bundle) { keys.append(kAXTitleAttribute) }
+            let isArdia = facts.bundle == WindowRules.ardia
+            let needsTitle = isArdia || WindowRules.browser(facts.bundle)
+            if needsTitle { keys.append(kAXTitleAttribute) }
+            if isArdia { keys.append(kAXSizeAttribute) }
             var values: CFArray?
             let status = AXUIElementCopyMultipleAttributeValues(ax, keys as CFArray, [], &values)
             let batch = values as? [AnyObject]
@@ -72,7 +76,14 @@ struct Window {
             if let parent = read(kAXParentAttribute), CFGetTypeID(parent) == AXUIElementGetTypeID() {
                 facts.child = attribute(parent as! AXUIElement, kAXRoleAttribute) as? String == kAXWindowRole
             }
-            if WindowRules.browser(facts.bundle) { facts.title = read(kAXTitleAttribute) as? String }
+            if needsTitle { facts.title = read(kAXTitleAttribute) as? String }
+            // WindowServer reports a scaled rectangle during AppKit's opening animation.
+            if isArdia, let value = read(kAXSizeAttribute), CFGetTypeID(value) == AXValueGetTypeID() {
+                var logical = CGSize.zero
+                if AXValueGetValue(value as! AXValue, .cgSize, &logical), logical.width > 0, logical.height > 0 {
+                    facts.size = logical
+                }
+            }
             func settable(_ key: String) -> Bool? {
                 var flag = DarwinBoolean(false)
                 return AXUIElementIsAttributeSettable(ax, key as CFString, &flag) == .success ? flag.boolValue : nil
@@ -145,7 +156,7 @@ struct Window {
                 }
             }
             guard let ax = cache[pid]?[id] else { pending(); continue }
-            let result = decision(app, ax, layer: 0, area: desktop.area)
+            let result = decision(app, ax, layer: 0, area: desktop.area, size: frame.size)
             let record = SavedWindow(space: desktop.id, id: id, pid: pid, launch: launch, frame: frame)
             if result.mode == .deferred { pending() }
             // A previously managed utility can still recover its pre-update frame.

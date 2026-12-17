@@ -83,3 +83,31 @@ private func standard(_ app: String = "test") -> WindowFacts {
     for record in records { journal.remember(record) }
     #expect(journal.resume(records, in: area, minimums: sizes)?.visible == [1,2])
 }
+
+@Test func ardiaPasskeyPopoutsFloatDuringLaunch() {
+    var w = standard("com.ardia.browser")
+    for width: CGFloat in [380, 480, 600] {
+        w.size = CGSize(width: width, height: 570)
+        for title: String? in [nil, "", "Ardia", "Bitwarden", "Bitwarden — Ardia"] {
+            w.title = title
+            #expect(WindowRules.classify(w).mode == .floating)
+        }
+    }
+}
+
+@Test func passkeyRuleLeavesRegularWindowsAlone() {
+    var w = standard("com.ardia.browser")
+    w.title = "Bitwarden"
+    for size in [CGSize(width: 1260, height: 1394), CGSize(width: 480, height: 630),
+                 CGSize(width: 800, height: 570)] {
+        w.size = size
+        #expect(WindowRules.classify(w).mode == .tiled)
+    }
+    w.size = CGSize(width: 480, height: 570)
+    w.title = "Documentación"
+    #expect(WindowRules.classify(w).mode == .tiled)
+    var other = standard("com.google.Chrome")
+    other.size = w.size
+    other.title = "Bitwarden"
+    #expect(WindowRules.classify(other).mode == .tiled)
+}

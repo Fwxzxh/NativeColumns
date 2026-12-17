@@ -302,7 +302,7 @@ final class FocusMonitor: NSObject {
                   let frame = CGRect(dictionaryRepresentation: dict),
                   frame.width > 0, frame.height > 0, frame.intersects(desktop.area)
             else { continue }
-            var result = Window.decision(app, ax, layer: layer, area: desktop.area)
+            var result = Window.decision(app, ax, layer: layer, area: desktop.area, size: frame.size)
             if result.mode == .tiled, let number = row["kCGWindowNumber"] as? UInt32, !desktop.contains(number) {
                 result = Decision(.ignored, "Ventana compartida entre escritorios")
             }
