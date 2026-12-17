@@ -1,5 +1,9 @@
 # Historial de NativeColumns
 
+## 0.31 · 2026-12-16
+
+- La primera ventana de una aplicación recibe prioridad al aparecer. NativeColumns consulta los atributos de Accesibilidad en grupo y prepara los títulos e iconos de las pestañas después de solicitar la posición de la nueva ventana.
+
 ## 0.30 · 2026-12-16
 
 - Al cerrar la ventana activa, el foco puede volver a la anterior mientras se confirma la distribución del escritorio.

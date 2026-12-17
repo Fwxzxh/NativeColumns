@@ -48,15 +48,31 @@ struct Window {
         var facts = WindowFacts(app.bundleIdentifier ?? "")
         facts.layer = layer
         if let ax {
-            facts.role = attribute(ax, kAXRoleAttribute) as? String
-            facts.subrole = attribute(ax, kAXSubroleAttribute) as? String
-            facts.modal = attribute(ax, kAXModalAttribute) as? Bool == true
-            facts.minimized = attribute(ax, kAXMinimizedAttribute) as? Bool == true
-            facts.fullscreen = attribute(ax, "AXFullScreen") as? Bool == true
-            if let parent = attribute(ax, kAXParentAttribute), CFGetTypeID(parent) == AXUIElementGetTypeID() {
+            // Fetch classification attributes in one IPC round trip per window.
+            // AX returns an error value in place of each unsupported attribute.
+            var keys = [kAXRoleAttribute, kAXSubroleAttribute, kAXModalAttribute,
+                        kAXMinimizedAttribute, "AXFullScreen", kAXParentAttribute]
+            if WindowRules.browser(facts.bundle) { keys.append(kAXTitleAttribute) }
+            var values: CFArray?
+            let status = AXUIElementCopyMultipleAttributeValues(ax, keys as CFArray, [], &values)
+            let batch = values as? [AnyObject]
+            func read(_ key: String) -> CFTypeRef? {
+                guard status == .success, let batch, batch.count == keys.count,
+                      let index = keys.firstIndex(of: key) else { return attribute(ax, key) }
+                let value = batch[index]
+                if CFGetTypeID(value) == AXValueGetTypeID(),
+                   AXValueGetType(value as! AXValue) == .axError { return nil }
+                return value
+            }
+            facts.role = read(kAXRoleAttribute) as? String
+            facts.subrole = read(kAXSubroleAttribute) as? String
+            facts.modal = read(kAXModalAttribute) as? Bool == true
+            facts.minimized = read(kAXMinimizedAttribute) as? Bool == true
+            facts.fullscreen = read("AXFullScreen") as? Bool == true
+            if let parent = read(kAXParentAttribute), CFGetTypeID(parent) == AXUIElementGetTypeID() {
                 facts.child = attribute(parent as! AXUIElement, kAXRoleAttribute) as? String == kAXWindowRole
             }
-            if WindowRules.browser(facts.bundle) { facts.title = attribute(ax, kAXTitleAttribute) as? String }
+            if WindowRules.browser(facts.bundle) { facts.title = read(kAXTitleAttribute) as? String }
             func settable(_ key: String) -> Bool? {
                 var flag = DarwinBoolean(false)
                 return AXUIElementIsAttributeSettable(ax, key as CFString, &flag) == .success ? flag.boolValue : nil

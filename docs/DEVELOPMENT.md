@@ -38,3 +38,9 @@ Los datos de sesión, binarios, perfiles locales en bruto y registros quedan fue
 ## Prueba de integración de escritorios
 
 Usar una ventana temporal de una aplicación distinta a NativeColumns. Verificar que los atajos detectados en **Atajos → macOS** coincidan con Mission Control antes y después de la prueba. Enviar la ventana al siguiente escritorio y comprobar que el escritorio activo permanezca fijo. Visitar el destino con el atajo de macOS y enviarla de vuelta. Comprobar los límites del primer y último escritorio y desactivar un atajo opcional para confirmar que se libera. Evitar pruebas con documentos sin guardar.
+
+## Apertura y retorno del foco
+
+Conservar el mismo escritorio y la misma columna enfocada entre corridas. Activar una app de prueba sin ventanas y mostrar una ventana estándar centrada tras 400 ms. Muestrear su marco en WindowServer cada 6 ms. Medir desde la primera aparición hasta que la posición horizontal y el ancho estén a menos de 20 puntos de sus valores finales. Registrar también si la posición cambia antes del ancho. AppKit puede seguir animando unos puntos después de la colocación.
+
+Cerrar la ventana sin terminar la app y medir hasta que la aplicación previa vuelva al frente. Repetir desde una columna de ancho completo y desde una con pestañas. Al terminar, comparar orden, grupos, anchos y modo de pestañas de los escritorios guardados.

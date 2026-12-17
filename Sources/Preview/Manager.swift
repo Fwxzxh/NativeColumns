@@ -428,7 +428,7 @@ final class Manager: NSObject, NSApplicationDelegate {
     // A process can activate before registering its AX observer or even before creating
     // a window. Only poll the focused ID briefly, and stop as soon as it joins the strip.
     private func checkFirstWindow(_ app: NSRunningApplication, space: UInt64, attempt: Int = 0) {
-        let delays = [40, 60, 90, 120, 140, 180, 260, 360]
+        let delays = [32, 32, 32, 40, 40, 48, 48, 48, 48, 48, 48, 60, 90, 140, 220, 280]
         guard attempt < delays.count else { return }
         let work = DispatchWorkItem { [weak self] in
             guard let self, app.isActive, !app.isTerminated, self.lastSpace == space,
@@ -487,14 +487,18 @@ final class Manager: NSObject, NSApplicationDelegate {
         }
         for pid in owners where observers[pid] == nil {
             var value: AXObserver?
-            guard AXObserverCreate(pid, { _,_,notification,context in
+            guard AXObserverCreate(pid, { _,element,notification,context in
                 guard let context else { return }
                 let manager = Unmanaged<Manager>.fromOpaque(context).takeUnretainedValue()
                 let event = notification as String
                 MainActor.assumeIsolated {
                     switch event {
                     case kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification:
-                        manager.focusChanged()
+                        // Skip the navigation debounce for the first window of an app.
+                        var owner: pid_t = 0
+                        let opening = AXUIElementGetPid(element, &owner) == .success
+                            && !manager.managedOwners.contains(owner)
+                        manager.focusChanged(after: opening ? 0 : 24)
                     case kAXWindowCreatedNotification:
                         manager.cache = nil
                         manager.enqueue(after: 0)
@@ -760,7 +764,6 @@ final class Manager: NSObject, NSApplicationDelegate {
         let arrivals = reflow ? Set(ids).subtracting(lastIDs) : []
         layouts[desktop.id] = strip
         diagramFrames[desktop.id] = frames
-        monitor.tabs.prepare(strip, windows: participants)
         snapshotTimer?.cancel()
         let flush = DispatchWorkItem { [weak self] in self?.flushLayouts() }
         snapshotTimer = flush
@@ -775,6 +778,7 @@ final class Manager: NSObject, NSApplicationDelegate {
         let config = monitor.preferences
         animation.apply(participants, frames: frames, desktop: desktop, travel: travel, reflow: reflow, arrivals: arrivals,
                         style: animate ? config.motionStyle : .instant, speed: config.motionSpeed, eventTime: eventTime)
+        monitor.tabs.prepare(strip, windows: participants)
         monitor.schedule()
         if let closed {
             recoverAfterClose(closed, target: selected, began: ProcessInfo.processInfo.systemUptime)
