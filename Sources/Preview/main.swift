@@ -1,6 +1,12 @@
 import AppKit
 import Columns
 
+// Launch via open so macOS evaluates the installed app independently of Terminal.
+if CommandLine.arguments.dropFirst().first == "--check-accessibility" {
+    print(AXIsProcessTrusted() ? "authorized" : "not-authorized")
+    exit(0)
+}
+
 // Read only. SkyLight is private, so refuse to guess a Space if any symbol is missing.
 typealias Connection = @convention(c) () -> Int32
 typealias Screens = @convention(c) (Int32) -> Unmanaged<CFArray>?

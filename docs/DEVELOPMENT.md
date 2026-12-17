@@ -1,6 +1,6 @@
 # Guía técnica
 
-El paquete requiere Swift 6.2 o posterior, macOS 14 o posterior y las herramientas de Xcode. Consulta la [guía de uso](../README.md) para compilar y ejecutar.
+El paquete requiere Swift 6.2 o posterior, macOS 14 o posterior y las herramientas de Xcode. Antes del primer empaquetado en cada Mac, configura la [identidad de firma local](SIGNING.md). Consulta la [guía de uso](../README.md) para compilar y ejecutar.
 
 ## Arquitectura
 

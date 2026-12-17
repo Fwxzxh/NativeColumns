@@ -18,7 +18,7 @@ El [historial](../CHANGELOG.md) enumera lo entregado. La prioridad es que el cam
 
 ## Instalación y mantenimiento
 
-- [ ] Establecer una firma de desarrollo estable y comprobar la continuidad de Accesibilidad entre actualizaciones.
+- [x] [Firma estable por Mac](SIGNING.md) y continuidad de Accesibilidad comprobada con dos compilaciones distintas.
 - [ ] Automatizar compilación y pruebas en macOS al configurar un repositorio remoto.
 - [ ] Añadir pruebas de integración con ventanas de prueba y capturas reproducibles de las seis secciones.
 - [ ] Definir licencia y revisar atribuciones antes de distribuir una versión pública.

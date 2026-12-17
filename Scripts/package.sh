@@ -1,12 +1,28 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-swift build -c release
+name='NativeColumns Development'
+identity=$(/usr/bin/security find-identity -v -p codesigning |
+    awk -F '"' -v name="$name" '$2 == name {split($1, fields, " "); print fields[2]}')
+if [[ ! "$identity" =~ ^[[:xdigit:]]{40}$ ]]; then
+    echo "Se requiere una identidad válida y única de $name. Consulta docs/SIGNING.md y ejecuta Scripts/setup-signing.sh." >&2
+    exit 1
+fi
+
+# Some standalone CLT installations lack the SwiftUI macros for the macOS 27 SDK.
+developer=$(xcode-select -p)
+if [[ "$developer" == /Library/Developer/CommandLineTools &&
+      "$(xcrun --sdk macosx --show-sdk-version)" == 27.* &&
+      -d "$developer/SDKs/MacOSX26.5.sdk" &&
+      ! -e "$developer/usr/lib/swift/host/plugins/libSwiftUIMacros.dylib" ]]; then
+    set -- --sdk "$developer/SDKs/MacOSX26.5.sdk" --build-system native "$@"
+fi
+swift build -c release "$@"
 app="$PWD/.build/NativeColumns.app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources" .build/NativeColumns.iconset
 swift Scripts/icon.swift .build/NativeColumns.iconset
 iconutil -c icns .build/NativeColumns.iconset -o "$app/Contents/Resources/NativeColumns.icns"
-cp "$(swift build -c release --show-bin-path)/native-columns" "$app/Contents/MacOS/NativeColumns"
+cp "$(swift build -c release "$@" --show-bin-path)/native-columns" "$app/Contents/MacOS/NativeColumns"
 cat > "$app/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -24,5 +40,6 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 plutil -lint "$app/Contents/Info.plist"
-codesign --force --sign - "$app"
-codesign --verify --strict "$app"
+codesign --force --sign "$identity" "$app"
+codesign --verify --strict -R="identifier \"local.nativecolumns.manager\" and certificate leaf = H\"$identity\"" "$app"
+codesign -dr - "$app"

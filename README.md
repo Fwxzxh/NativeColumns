@@ -6,15 +6,21 @@ Gestor experimental para macOS con un monitor y escritorios de Mission Control. 
 
 ## Primeros pasos
 
-Requiere macOS 14 o posterior y un monitor. Para compilar desde el repositorio, instala Xcode con Swift 6.2 o posterior y ejecuta los siguientes comandos.
+Requiere macOS 14 o posterior, un monitor y Swift 6.2 o posterior. Sigue la [guía de firma e instalación en cada Mac](docs/SIGNING.md). Configura la identidad local una vez por equipo. Para actualizar, conserva esa misma identidad.
 
 ```sh
+Scripts/setup-signing.sh
 swift test
 Scripts/package.sh
-open .build/NativeColumns.app
 ```
 
-Para mantener una ruta estable, copia la app a `~/Applications` antes de concederle Accesibilidad. Ejecuta una sola copia a la vez. La skill usa esa ruta.
+Cierra la versión anterior con **⌃⌥Q** antes de instalar. Mantén una sola copia en ejecución y concede Accesibilidad a la app instalada en la ruta que usa la skill.
+
+```sh
+mkdir -p "$HOME/Applications"
+ditto .build/NativeColumns.app "$HOME/Applications/NativeColumns.app"
+open "$HOME/Applications/NativeColumns.app"
+```
 
 ## Centro de control
 
