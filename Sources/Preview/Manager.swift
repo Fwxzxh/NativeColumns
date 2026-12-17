@@ -355,7 +355,7 @@ final class Manager: NSObject, NSApplicationDelegate {
 
     @objc private func schedule() {
         cache = nil
-        enqueue(after: 180)
+        enqueue(after: 65)
     }
 
     private func enqueue(after milliseconds: Int) {
@@ -459,7 +459,11 @@ final class Manager: NSObject, NSApplicationDelegate {
         }
         if command == nil {
             if NSEvent.pressedMouseButtons != 0 { enqueue(after: 24); return }
-            if animation.isRunning && Window.focusedID() == lastIDs.first { return }
+            if animation.isRunning && Window.focusedID() == lastIDs.first {
+                // A second window may have opened or closed without moving the focus.
+                if cache == nil { enqueue(after: 80) }
+                return
+            }
         }
         if command == .restore { timer?.cancel(); restore(desktop, Window.scan(desktop, restoring: journal)); return }
         var pending = false
@@ -511,7 +515,10 @@ final class Manager: NSObject, NSApplicationDelegate {
             let exceptions = Set((journal.exceptions ?? []).filter { $0.space == space }.map(\.id))
             scanRetry?.cancel()
             let waiting = scan.shouldWait(space: space, reference: reference, live: windows.map(\.record),
-                                          excluding: exceptions, now: ProcessInfo.processInfo.systemUptime)
+                                          excluding: exceptions, now: ProcessInfo.processInfo.systemUptime) {
+                guard lastSpace == space, !pending, spaceSync == nil else { return nil }
+                return Window.visibleIDs(includingOffscreen: true)
+            }
             if waiting || scan.needsFollowUp {
                 // Check once more after a confirmed absence: a late AX window may not send a creation event.
                 let work = DispatchWorkItem { [weak self] in
@@ -551,7 +558,11 @@ final class Manager: NSObject, NSApplicationDelegate {
         guard let first = ids.first else { navigation(false); return }
         let focused = Window.focusedID()
         let eligible = focused.map { ids.contains($0) } ?? false
-        if !eligible && command != .tile {
+        // A close can leave focus on Finder or a floating panel. Reflow the remaining
+        // windows without activating them or enabling navigation for the floating app.
+        let reflow = command == nil && lastSpace == desktop.id && layouts[desktop.id] != nil
+            && Set(lastIDs) != Set(ids)
+        if !eligible && command != .tile && !reflow {
             navigation(false)
             return
         }
@@ -624,9 +635,9 @@ final class Manager: NSObject, NSApplicationDelegate {
         lastIDs = [focus] + ids.filter { $0 != focus }
         observe(windows)
         let travel = oldOffset - strip.offset
-        let animate = command != .tile && (travel != 0 || animation.isRunning)
+        let animate = command != .tile && (reflow || travel != 0 || animation.isRunning)
         let config = monitor.preferences
-        animation.apply(participants, frames: frames, desktop: desktop, travel: travel,
+        animation.apply(participants, frames: frames, desktop: desktop, travel: travel, reflow: reflow,
                         style: animate ? config.motionStyle : .instant, speed: config.motionSpeed, eventTime: eventTime)
         monitor.schedule()
         guard eligible, Desktop.current()?.id == desktop.id else { return }

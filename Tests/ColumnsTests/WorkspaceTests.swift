@@ -114,3 +114,15 @@ private func member(_ id: UInt32, launch: Double = 1) -> SavedWindow {
     #expect(scan.shouldWait(space: 4, reference: original, live: [member(2)], excluding: [], now: 5) == true)
     #expect(scan.shouldWait(space: 4, reference: original, live: [member(2)], excluding: [1], now: 5.1) == false)
 }
+
+@Test func onlyConfirmedClosuresBypassSpaceGracePeriod() {
+    var strip = Strip()
+    strip.update(windows: [1,2,3], focused: 1)
+    let original = LayoutSnapshot(strip, members: strip.order.map { member($0) })
+    for (known, wait) in [([1,2,3],true), ([1,2],true), ([],true), ([1],false), ([1,9],false)] {
+        var scan = SpaceScan()
+        let result = scan.shouldWait(space: 4, reference: original, live: [member(1)],
+                                     excluding: [], now: 0, existing: { Set(known.map(UInt32.init)) })
+        #expect(result == wait)
+    }
+}

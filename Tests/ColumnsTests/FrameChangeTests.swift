@@ -39,3 +39,39 @@ private func apply(_ steps: [FrameChange], to start: CGRect) -> CGRect {
     #expect(FrameChange.steps(from: right, to: right).isEmpty)
     #expect(FrameChange.steps(from: right, to: right.offsetBy(dx: -1274, dy: 0)).count == 1)
 }
+
+@Test func openingAndClosingAnchorTheOuterEdge() throws {
+    let screen = CGRect(x: 0, y: 30, width: 2560, height: 1410)
+    let right = CGRect(x: 1286, y: 42, width: 1262, height: 1386)
+    let full = CGRect(x: 12, y: 42, width: 2536, height: 1386)
+    for (start, end) in [(right, full), (full, right)] {
+        let path = try #require(ReflowPath(from: start, to: end, in: screen))
+        var current = start
+        for tick in 0...24 {
+            let frame = path.frame(Double(tick) / 24)
+            #expect(frame.maxX == full.maxX)
+            #expect(screen.contains(frame))
+            current = apply(FrameChange.steps(from: current, to: frame, within: screen), to: current)
+            #expect(current == frame)
+        }
+        #expect(current == end)
+    }
+}
+
+@Test func reflowKeepsVerticalGapAndRetargetsFromCurrentFrame() throws {
+    let screen = CGRect(x: 0, y: 30, width: 2560, height: 1410)
+    let top = CGRect(x: 12, y: 42, width: 1262, height: 454)
+    let bottom = top.offsetBy(dx: 0, dy: 466)
+    let larger = CGRect(x: 12, y: 42, width: 1262, height: 687)
+    let a = try #require(ReflowPath(from: top, to: larger, in: screen))
+    let b = try #require(ReflowPath(from: bottom, to: larger.offsetBy(dx: 0, dy: 699), in: screen))
+    for i in 0...60 {
+        let p = Double(i) / 60
+        #expect(b.frame(p).minY - a.frame(p).maxY == 12)
+    }
+    let reverse = try #require(ReflowPath(from: a.frame(0.4), to: top, in: screen))
+    #expect(reverse.frame(0) == a.frame(0.4))
+    #expect(reverse.frame(1) == top)
+    #expect(ReflowPath(from: top, to: top, in: screen) == nil)
+    #expect(ReflowPath(from: top, to: top.offsetBy(dx: -500, dy: 0), in: screen) == nil)
+}

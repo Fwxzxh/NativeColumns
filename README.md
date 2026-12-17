@@ -1,4 +1,4 @@
-# NativeColumns 0.26
+# NativeColumns 0.27
 
 Gestor experimental para macOS con un monitor y escritorios de Mission Control. El icono de la barra de menús muestra la distribución y el número del escritorio actual. Haz clic para abrir el centro de control o usa ⌃⌥, para abrir Configuración.
 
@@ -130,6 +130,8 @@ Cada Space mantiene su propio desplazamiento y las columnas conservan su ancho a
 Para probarlo, deja Ghostty a la izquierda y Ardia a la derecha. Enfoca Ardia, pulsa ⌥⇧F y regresa a Ghostty con ⌥←. La mitad izquierda de Ardia debería seguir visible a la derecha. Vuelve con ⌥→. Usa ⌥⇧F de nuevo para recuperar su proporción anterior, o ⌥⇧B para equilibrar todas las columnas.
 
 ### Movimiento
+
+Al abrir o cerrar una ventana en el mismo escritorio, las ventanas visibles se mueven y cambian de tamaño juntas. En modo Nativo a 1×, el ajuste dura unos 190 ms. El estilo Instantáneo y Reducir movimiento desactivan la transición. Las ventanas que requieren redimensionarse fuera del área útil se ajustan directamente.
 
 El selector **Desplazamiento** ofrece cuatro estilos. Nativo usa la curva predeterminada de Core Animation. Spring usa un resorte amortiguado sin rebote. Suave conserva la curva simétrica anterior. Instantáneo omite la animación. Si ya habías desactivado las animaciones se conserva esa elección. «Reducir movimiento» de macOS tiene prioridad, tanto para las columnas como para el borde.
 

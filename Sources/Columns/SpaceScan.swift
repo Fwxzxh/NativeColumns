@@ -27,13 +27,19 @@ public struct SpaceScan {
 
     public mutating func shouldWait(space id: UInt64, reference: LayoutSnapshot?,
                                     live: [SavedWindow], excluding: Set<UInt32>,
-                                    now: TimeInterval) -> Bool {
+                                    now: TimeInterval, existing: () -> Set<UInt32>? = { nil }) -> Bool {
         needsFollowUp = false
         recovery = recovery.filter { $0.value.expires > now }
         guard let reference else { resetObservation(); return false }
         let visible = Set(live.map(\.id))
         let missing = reference.windowIDs.subtracting(visible).subtracting(excluding)
         guard !missing.isEmpty else { resetObservation(); return false }
+        // Only bypass the grace period for a confirmed destruction on the same Space.
+        // Hidden, minimized and temporarily inaccessible windows still exist in WindowServer.
+        if !visible.isEmpty, let all = existing(), visible.isSubset(of: all), missing.isDisjoint(with: all) {
+            resetObservation()
+            return false
+        }
         if space != id || missing != absent {
             space = id
             absent = missing

@@ -28,3 +28,29 @@ public enum FrameChange: Equatable {
         return steps
     }
 }
+
+// Interpolate edges, not size and origin independently. Adjacent windows
+// keep their gap and an anchored right or bottom edge never wobbles.
+public struct ReflowPath {
+    private let start: CGRect
+    private let end: CGRect
+
+    public init?(from start: CGRect, to end: CGRect, in area: CGRect) {
+        guard !start.isEmpty, !end.isEmpty, start != end,
+              area.contains(start), area.contains(end) else { return nil }
+        self.start = start
+        self.end = end
+    }
+
+    public func frame(_ progress: Double) -> CGRect {
+        guard progress > 0 else { return start }
+        guard progress < 1 else { return end }
+        func edge(_ a: CGFloat, _ b: CGFloat) -> CGFloat {
+            (a + (b - a) * progress).rounded()
+        }
+        let x = edge(start.minX, end.minX)
+        let y = edge(start.minY, end.minY)
+        return CGRect(x: x, y: y, width: edge(start.maxX, end.maxX) - x,
+                      height: edge(start.maxY, end.maxY) - y)
+    }
+}

@@ -72,8 +72,8 @@ struct Window {
         return result
     }
 
-    static func visibleIDs() -> Set<UInt32>? {
-        guard let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0)
+    static func visibleIDs(includingOffscreen: Bool = false) -> Set<UInt32>? {
+        guard let rows = CGWindowListCopyWindowInfo([includingOffscreen ? .optionAll : .optionOnScreenOnly, .excludeDesktopElements], 0)
                 as? [[String: Any]] else { return nil }
         return Set(rows.compactMap { $0["kCGWindowNumber"] as? UInt32 })
     }
@@ -143,12 +143,13 @@ struct Window {
         return windows
     }
 
-    func place(_ frame: CGRect, on desktop: Desktop) -> Bool {
-        if record.frame == frame { return true }
+    func place(_ frame: CGRect, on desktop: Desktop, from previous: CGRect? = nil) -> Bool {
+        let current = previous ?? record.frame
+        if current == frame { return true }
         guard Desktop.currentID() == desktop.id, desktop.contains(id),
               frame.intersects(desktop.area),
               !app.isTerminated else { return false }
-        for step in FrameChange.steps(from: record.frame, to: frame, within: desktop.area) {
+        for step in FrameChange.steps(from: current, to: frame, within: desktop.area) {
             let result: AXError
             switch step {
             case .move(var point):

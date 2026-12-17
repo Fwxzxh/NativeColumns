@@ -7,7 +7,8 @@ final class ScrollAnimation: NSObject {
     private struct Slide {
         let window: Window
         let path: ColumnPath
-        var lastX: CGFloat
+        let resize: ReflowPath?
+        var last: CGRect
     }
 
     private var link: CADisplayLink?
@@ -35,12 +36,13 @@ final class ScrollAnimation: NSObject {
     }
 
     func apply(_ windows: [Window], frames: [UInt32: CGRect], desktop: Desktop,
-               travel: CGFloat, style: MotionStyle, speed: Double, eventTime: Double?) {
+               travel: CGFloat, reflow: Bool, style: MotionStyle, speed: Double, eventTime: Double?) {
         let animate = style != .instant && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let carry = self.desktop?.id == desktop.id ? velocity : nil
+        let resizing = slides.contains { $0.resize != nil }
+        let carry = !resizing && self.desktop?.id == desktop.id ? velocity : nil
         var interrupted: [UInt32: CGFloat] = [:]
         if self.desktop?.id == desktop.id {
-            for slide in slides { interrupted[slide.window.id] = slide.path.logicalX(progress) }
+            for slide in slides where slide.resize == nil { interrupted[slide.window.id] = slide.path.logicalX(progress) }
         }
         let reuse = animate && isRunning && self.desktop?.id == desktop.id
         if reuse {
@@ -58,9 +60,12 @@ final class ScrollAnimation: NSObject {
             let path = ColumnPath(current: start, target: target, area: desktop.area,
                                   travel: travel, interruptedX: interrupted[window.id])
             let end = path.frame(1)
-            if animate, screen != nil, start.size == target.size, start.minY == target.minY,
+            if animate, screen != nil, reflow,
+               let resize = ReflowPath(from: start, to: end, in: desktop.area) {
+                slides.append(Slide(window: window, path: path, resize: resize, last: start))
+            } else if animate, screen != nil, start.size == target.size, start.minY == target.minY,
                start.minX != end.minX {
-                slides.append(Slide(window: window, path: path, lastX: start.minX))
+                slides.append(Slide(window: window, path: path, resize: nil, last: start))
             } else if start != end {
                 if !window.place(end, on: desktop) { NSSound.beep() }
                 else { immediateWrite = true }
@@ -78,7 +83,9 @@ final class ScrollAnimation: NSObject {
         Performance.shared.begin(eventTime)
         let delta = slides.map { $0.path.target.minX - $0.path.startX }
             .max { abs($0) < abs($1) } ?? travel
-        timing = Timing(style: style, speed: speed, distance: delta, velocity: carry)
+        // Give openings and closures the same short duration even for a pure height change.
+        timing = Timing(style: style, speed: speed, distance: reflow ? 320 : delta,
+                        velocity: reflow ? nil : carry)
         // The order is fixed for the transition. Traverse it backwards while braking.
         slides.sort { $0.path.target.minX < $1.path.target.minX }
         self.desktop = desktop
@@ -113,22 +120,27 @@ final class ScrollAnimation: NSObject {
         for index in slides.indices {
             let i = velocity > 0 ? slides.count - 1 - index : index
             let slide = slides[i]
-            var point = slide.path.frame(progress).origin
-            guard point.x != slide.lastX else { continue }
+            let frame = slide.resize?.frame(progress) ?? slide.path.frame(progress)
+            guard frame != slide.last else { continue }
             if !verifiedSpace {
                 guard Desktop.currentID() == desktop.id else { cancel(); return }
                 verifiedSpace = true
             }
-            guard desktop.contains(slide.window.id), !slide.window.app.isTerminated,
-                  let value = AXValueCreate(.cgPoint, &point),
-                  AXUIElementSetAttributeValue(slide.window.ax, kAXPositionAttribute as CFString, value) == .success
-            else {
-                for item in slides { _ = item.window.place(item.path.frame(1), on: desktop) }
+            var point = frame.origin
+            let applied: Bool
+            if slide.resize != nil {
+                applied = slide.window.place(frame, on: desktop, from: slide.last)
+            } else if desktop.contains(slide.window.id), !slide.window.app.isTerminated,
+                      let value = AXValueCreate(.cgPoint, &point) {
+                applied = AXUIElementSetAttributeValue(slide.window.ax, kAXPositionAttribute as CFString, value) == .success
+            } else { applied = false }
+            guard applied else {
+                for item in slides { _ = item.window.place(item.path.frame(1), on: desktop, from: item.last) }
                 cancel()
                 return
             }
             Performance.shared.moved()
-            slides[i].lastX = point.x
+            slides[i].last = frame
         }
         if progress >= 1 { Performance.shared.finish(); cancel() }
     }

@@ -1,5 +1,10 @@
 # Historial de NativeColumns
 
+## 0.27 · 2026-12-16
+
+- Al abrir o cerrar una ventana, las demás ajustan su posición y tamaño con el estilo y la velocidad elegidos. Se conservan los márgenes entre filas durante la transición.
+- Cuando WindowServer confirma el cierre en el mismo escritorio, las ventanas restantes pueden ocupar el espacio sin esperar los 0.6 s de protección para cambios de escritorio.
+
 ## 0.26 · 2026-12-16
 
 - Al cambiar de escritorio, se cancelan las sincronizaciones anteriores. Si faltan ventanas conocidas, NativeColumns espera 0.6 s de ausencia estable antes de reorganizar la distribución. Las lecturas completas se aplican de inmediato.
