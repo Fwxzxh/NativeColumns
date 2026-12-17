@@ -72,14 +72,15 @@ final class Manager: NSObject, NSApplicationDelegate {
     private let file = URL.applicationSupportDirectory.appendingPathComponent("NativeColumns/frames.json")
     private var keys: [Command: EventHotKeyRef] = [:]
     private var timer: DispatchWorkItem?
-    private var observing: Set<pid_t> = []
-    private var observers: [AXObserver] = []
+    private var managedOwners: Set<pid_t> = []
+    private var observers: [pid_t: AXObserver] = [:]
     private var retries = 0
     private var scan = SpaceScan()
     private var scanRetry: DispatchWorkItem?
     private var spaceSync: DispatchWorkItem?
     private var spaceFocus = SpaceFocus()
     private var returnWork: DispatchWorkItem?
+    private var firstWindowWork: DispatchWorkItem?
     private var lastIDs: [UInt32] = []
     private var lastSpace: UInt64?
     private static let signature: UInt32 = 0x4E434F4C
@@ -98,7 +99,7 @@ final class Manager: NSObject, NSApplicationDelegate {
         }
         let center = NSWorkspace.shared.notificationCenter
         center.addObserver(self, selector: #selector(spaceChanged(_:)), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
-        center.addObserver(self, selector: #selector(focusChanged), name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        center.addObserver(self, selector: #selector(applicationActivated(_:)), name: NSWorkspace.didActivateApplicationNotification, object: nil)
         for name in [NSWorkspace.didHideApplicationNotification, NSWorkspace.didUnhideApplicationNotification,
                      NSWorkspace.didTerminateApplicationNotification] {
             center.addObserver(self, selector: #selector(schedule), name: name, object: nil)
@@ -271,6 +272,7 @@ final class Manager: NSObject, NSApplicationDelegate {
     }
 
     @objc private func spaceChanged(_ notification: Notification) {
+        firstWindowWork?.cancel()
         returnWork?.cancel()
         let entering = notification.name == NSWorkspace.activeSpaceDidChangeNotification
         let began = ProcessInfo.processInfo.systemUptime
@@ -335,7 +337,39 @@ final class Manager: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? 0.18 : 0.32), execute: work)
     }
 
-    @objc private func focusChanged() {
+    @objc private func applicationActivated(_ note: Notification) {
+        firstWindowWork?.cancel()
+        guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              app.activationPolicy == .regular, !managedOwners.contains(app.processIdentifier),
+              let space = lastSpace, Desktop.currentID() == space, layouts[space] != nil,
+              AXIsProcessTrusted() else { focusChanged(); return }
+        // Launch can precede the first AX window. Listen for its creation even if
+        // the first scan finds nothing, instead of waiting for a later focus change.
+        observe(owners: managedOwners.union([app.processIdentifier]))
+        focusChanged(after: 0)
+        checkFirstWindow(app, space: space)
+    }
+
+    // A process can activate before registering its AX observer or even before creating
+    // a window. Only poll the focused ID briefly, and stop as soon as it joins the strip.
+    private func checkFirstWindow(_ app: NSRunningApplication, space: UInt64, attempt: Int = 0) {
+        let delays = [40, 60, 90, 120, 140, 180, 260, 360]
+        guard attempt < delays.count else { return }
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, app.isActive, !app.isTerminated, self.lastSpace == space,
+                  self.layouts[space] != nil, Desktop.currentID() == space, AXIsProcessTrusted() else { return }
+            if let id = Window.focusedID() {
+                if self.lastIDs.contains(id) || self.monitor.exception(space, id) { return }
+                self.run(nil)
+                if self.lastIDs.contains(id) { return }
+            }
+            self.checkFirstWindow(app, space: space, attempt: attempt + 1)
+        }
+        firstWindowWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delays[attempt]), execute: work)
+    }
+
+    private func focusChanged(after delay: Int = 24) {
         focusWork?.cancel()
         guard !layouts.isEmpty else { return }
         let work = DispatchWorkItem { [weak self] in
@@ -350,7 +384,7 @@ final class Manager: NSObject, NSApplicationDelegate {
             self.run(nil)
         }
         focusWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(24), execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay), execute: work)
     }
 
     @objc private func schedule() {
@@ -367,21 +401,29 @@ final class Manager: NSObject, NSApplicationDelegate {
     }
 
     private func observe(_ windows: [Window]) {
-        let owners = Set(windows.map { $0.record.pid })
-        if owners == observing { return }
-        observing = []
-        for observer in observers {
+        managedOwners = Set(windows.map { $0.record.pid })
+        observe(owners: managedOwners)
+    }
+
+    private func observe(owners: Set<pid_t>) {
+        for pid in Set(observers.keys).subtracting(owners) {
+            guard let observer = observers.removeValue(forKey: pid) else { continue }
             CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
         }
-        observers.removeAll()
-        for pid in owners {
+        for pid in owners where observers[pid] == nil {
             var value: AXObserver?
             guard AXObserverCreate(pid, { _,_,notification,context in
                 guard let context else { return }
                 let manager = Unmanaged<Manager>.fromOpaque(context).takeUnretainedValue()
-                let focus = (notification as String) == kAXFocusedWindowChangedNotification
+                let event = notification as String
                 MainActor.assumeIsolated {
-                    if focus { manager.focusChanged() } else { manager.schedule() }
+                    switch event {
+                    case kAXFocusedWindowChangedNotification: manager.focusChanged()
+                    case kAXWindowCreatedNotification:
+                        manager.cache = nil
+                        manager.enqueue(after: 0)
+                    default: manager.schedule()
+                    }
                 }
             }, &value) == .success, let observer = value else { continue }
             let root = AXUIElementCreateApplication(pid)
@@ -391,8 +433,7 @@ final class Manager: NSObject, NSApplicationDelegate {
                 AXObserverAddNotification(observer, root, name as CFString, Unmanaged.passUnretained(self).toOpaque())
             }
             CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
-            observers.append(observer)
-            observing.insert(pid)
+            observers[pid] = observer
         }
     }
 
@@ -515,7 +556,8 @@ final class Manager: NSObject, NSApplicationDelegate {
             let exceptions = Set((journal.exceptions ?? []).filter { $0.space == space }.map(\.id))
             scanRetry?.cancel()
             let waiting = scan.shouldWait(space: space, reference: reference, live: windows.map(\.record),
-                                          excluding: exceptions, now: ProcessInfo.processInfo.systemUptime) {
+                                          excluding: exceptions, now: ProcessInfo.processInfo.systemUptime,
+                                          sameDesktop: lastSpace == space && !pending && spaceSync == nil) {
                 guard lastSpace == space, !pending, spaceSync == nil else { return nil }
                 return Window.visibleIDs(includingOffscreen: true)
             }
@@ -523,7 +565,7 @@ final class Manager: NSObject, NSApplicationDelegate {
                 // Check once more after a confirmed absence: a late AX window may not send a creation event.
                 let work = DispatchWorkItem { [weak self] in
                     guard let self, Desktop.currentID() == space else { return }
-                    if waiting { self.syncNavigation() }
+                    if waiting && command != nil { self.syncNavigation() }
                     else { self.run(nil) }
                 }
                 scanRetry = work
@@ -585,6 +627,11 @@ final class Manager: NSObject, NSApplicationDelegate {
         if cached == nil {
             scan.reinsert(in: &strip, space: desktop.id, live: windows.map(\.record),
                           now: ProcessInfo.processInfo.systemUptime)
+            if reflow, eligible, !lastIDs.contains(focus),
+               let arrival = windows.first(where: { $0.id == focus }),
+               journal.original(for: arrival.record) == nil {
+                strip.insertOpening(focus)
+            }
             strip.update(windows: initial, focused: focus)
         }
         let gaps = settings.gaps
@@ -623,6 +670,7 @@ final class Manager: NSObject, NSApplicationDelegate {
             let expiry = cache?.expires ?? (ProcessInfo.processInfo.systemUptime + 1.5)
             cache = NavigationCache(desktop: desktop, windows: windows, expires: expiry, frames: frames)
         }
+        let arrivals = reflow ? Set(ids).subtracting(lastIDs) : []
         layouts[desktop.id] = strip
         diagramFrames[desktop.id] = frames
         monitor.tabs.prepare(strip, windows: participants)
@@ -637,7 +685,7 @@ final class Manager: NSObject, NSApplicationDelegate {
         let travel = oldOffset - strip.offset
         let animate = command != .tile && (reflow || travel != 0 || animation.isRunning)
         let config = monitor.preferences
-        animation.apply(participants, frames: frames, desktop: desktop, travel: travel, reflow: reflow,
+        animation.apply(participants, frames: frames, desktop: desktop, travel: travel, reflow: reflow, arrivals: arrivals,
                         style: animate ? config.motionStyle : .instant, speed: config.motionSpeed, eventTime: eventTime)
         monitor.schedule()
         guard eligible, Desktop.current()?.id == desktop.id else { return }

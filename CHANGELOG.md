@@ -1,5 +1,11 @@
 # Historial de NativeColumns
 
+## 0.28 · 2026-12-16
+
+- La ventana recién enfocada de una app nueva se observa desde la activación. Se solicita su posición final en cuanto está disponible y se reserva la animación para las ventanas existentes.
+- Las aperturas con foco crean una columna junto al foco anterior. Se mantienen los grupos y el orden relativo de las demás columnas.
+- Al reintentar una lectura parcial durante un cierre en el mismo escritorio se conserva la transición.
+
 ## 0.27 · 2026-12-16
 
 - Al abrir o cerrar una ventana, las demás ajustan su posición y tamaño con el estilo y la velocidad elegidos. Se conservan los márgenes entre filas durante la transición.

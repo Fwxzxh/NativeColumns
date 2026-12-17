@@ -126,3 +126,19 @@ private func member(_ id: UInt32, launch: Double = 1) -> SavedWindow {
         #expect(result == wait)
     }
 }
+
+@Test func retainedClosingWindowReflowsEarlierOnlyOnSettledDesktop() {
+    var strip = Strip()
+    strip.update(windows: [1,2], focused: 2)
+    let original = LayoutSnapshot(strip, members: [member(1),member(2)])
+    for settled in [true, false] {
+        var scan = SpaceScan()
+        let first = scan.shouldWait(space: 4, reference: original, live: [member(1)], excluding: [],
+                                    now: 1, sameDesktop: settled, existing: { [1,2] })
+        let second = scan.shouldWait(space: 4, reference: original, live: [member(1)], excluding: [],
+                                     now: 1.21, sameDesktop: settled, existing: { [1,2] })
+        #expect(first)
+        #expect(second == !settled)
+        #expect(scan.needsFollowUp == settled)
+    }
+}

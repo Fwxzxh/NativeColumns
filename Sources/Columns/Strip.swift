@@ -41,6 +41,13 @@ public struct Strip: Codable {
         first = min(first, max(0, columns.count - 2))
     }
 
+    // Keep the current column as the anchor even when the new window already has AX focus.
+    public mutating func insertOpening(_ id: UInt32) {
+        guard !order.contains(id), let current,
+              let index = columns.firstIndex(where: { $0.ids.contains(current) }) else { return }
+        columns.insert(Column(id), at: index + 1)
+    }
+
     public mutating func update(windows: [UInt32], focused: UInt32?) {
         let anchor = columns.indices.contains(first) ? columns[first].selected : nil
         let incoming = Set(windows)

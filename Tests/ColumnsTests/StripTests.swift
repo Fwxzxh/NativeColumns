@@ -73,3 +73,33 @@ private func frames(_ strip: Strip, _ focus: UInt32, height: CGFloat = 1036) -> 
     s.update(windows: [2,3], focused: 2)
     #expect(s.visible == [2,3])
 }
+
+@Test func openingNearFocusDoesNotTraverseOffscreenColumns() {
+    var s = Strip()
+    s.update(windows: [1,2,3,4], focused: 1)
+    _ = s.navigate(.fullWidth, from: 1)
+    s.insertOpening(5)
+    s.update(windows: [5,1,2,3,4], focused: 5)
+    #expect(s.order == [1,5,2,3,4])
+    let area = CGRect(x: 0, y: 0, width: 2560, height: 1440)
+    let sizes = Dictionary(uniqueKeysWithValues: s.order.map { ($0, CGSize.zero) })
+    let frames = s.allFrames(in: area, minimums: sizes, focus: 5)
+    #expect(s.offset == 1274)
+    #expect(frames[5]?.minX == 1286)
+    s.update(windows: [1,2,3,4], focused: 1)
+    #expect(s.order == [1,2,3,4])
+    #expect(s.allFrames(in: area, minimums: sizes, focus: 1)[1]?.width == 2536)
+}
+
+@Test func openingBesideTabbedColumnKeepsTheGroupIntact() {
+    var s = Strip()
+    s.update(windows: [1,2,3], focused: 2)
+    _ = s.navigate(.moveLeft, from: 2)
+    _ = s.navigate(.toggleTabs, from: 2)
+    s.insertOpening(4)
+    s.insertOpening(4)
+    s.insertOpening(3)
+    #expect(s.order == [1,2,4,3])
+    #expect(s.tabGroups.first?.selected == 2)
+    #expect(s.tabGroups.first?.ids == [1,2])
+}

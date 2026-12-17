@@ -27,7 +27,8 @@ public struct SpaceScan {
 
     public mutating func shouldWait(space id: UInt64, reference: LayoutSnapshot?,
                                     live: [SavedWindow], excluding: Set<UInt32>,
-                                    now: TimeInterval, existing: () -> Set<UInt32>? = { nil }) -> Bool {
+                                    now: TimeInterval, sameDesktop: Bool = false,
+                                    existing: () -> Set<UInt32>? = { nil }) -> Bool {
         needsFollowUp = false
         recovery = recovery.filter { $0.value.expires > now }
         guard let reference else { resetObservation(); return false }
@@ -46,7 +47,9 @@ public struct SpaceScan {
             since = now
             confirmed = false
         }
-        guard now - since >= 0.6 else { return true }
+        // WindowServer can retain a closing window through its exit animation.
+        // On the settled desktop, allow reflow on the second scan while keeping recovery.
+        guard now - since >= (sameDesktop ? 0.18 : 0.6) else { return true }
         guard !confirmed else { return false }
         confirmed = true
         needsFollowUp = true

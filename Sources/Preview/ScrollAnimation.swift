@@ -36,7 +36,8 @@ final class ScrollAnimation: NSObject {
     }
 
     func apply(_ windows: [Window], frames: [UInt32: CGRect], desktop: Desktop,
-               travel: CGFloat, reflow: Bool, style: MotionStyle, speed: Double, eventTime: Double?) {
+               travel: CGFloat, reflow: Bool, arrivals: Set<UInt32>,
+               style: MotionStyle, speed: Double, eventTime: Double?) {
         let animate = style != .instant && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let resizing = slides.contains { $0.resize != nil }
         let carry = !resizing && self.desktop?.id == desktop.id ? velocity : nil
@@ -60,6 +61,12 @@ final class ScrollAnimation: NSObject {
             let path = ColumnPath(current: start, target: target, area: desktop.area,
                                   travel: travel, interruptedX: interrupted[window.id])
             let end = path.frame(1)
+            // AppKit may still be performing its opening animation. Send a single
+            // placement instead of interpolating from a transient launch rectangle.
+            if arrivals.contains(window.id) {
+                if start != end { _ = window.place(end, on: desktop) }
+                continue
+            }
             if animate, screen != nil, reflow,
                let resize = ReflowPath(from: start, to: end, in: desktop.area) {
                 slides.append(Slide(window: window, path: path, resize: resize, last: start))
@@ -83,8 +90,8 @@ final class ScrollAnimation: NSObject {
         Performance.shared.begin(eventTime)
         let delta = slides.map { $0.path.target.minX - $0.path.startX }
             .max { abs($0) < abs($1) } ?? travel
-        // Give openings and closures the same short duration even for a pure height change.
-        timing = Timing(style: style, speed: speed, distance: reflow ? 320 : delta,
+        // Keep the short timing for resizes, but allow enough frames for long slides.
+        timing = Timing(style: style, speed: speed, distance: reflow ? max(320, abs(delta)) : delta,
                         velocity: reflow ? nil : carry)
         // The order is fixed for the transition. Traverse it backwards while braking.
         slides.sort { $0.path.target.minX < $1.path.target.minX }
