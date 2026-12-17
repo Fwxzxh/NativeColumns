@@ -1,5 +1,10 @@
 # Historial de NativeColumns
 
+## 0.30 · 2026-12-16
+
+- Al cerrar la ventana activa, el foco puede volver a la anterior mientras se confirma la distribución del escritorio.
+- Las ausencias temporales consecutivas conservan referencias independientes durante 15 segundos para recuperar el orden y el ancho.
+
 ## 0.29 · 2026-12-16
 
 - Recuperación del foco al cerrar la última ventana de una app que sigue activa. Cada escritorio guarda su historial de ventanas recientes y comprueba la identidad antes de reutilizarlo.

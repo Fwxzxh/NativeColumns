@@ -7,11 +7,12 @@ public struct SpaceScan {
     private var absent: Set<UInt32> = []
     private var since: TimeInterval = 0
     private struct Recovery {
+        let space: UInt64
         let snapshot: LayoutSnapshot
         let ids: Set<UInt32>
         let expires: TimeInterval
     }
-    private var recovery: [UInt64: Recovery] = [:]
+    private var recovery: [Recovery] = []
 
     public init() {}
 
@@ -30,7 +31,7 @@ public struct SpaceScan {
                                     now: TimeInterval, sameDesktop: Bool = false,
                                     existing: () -> Set<UInt32>? = { nil }) -> Bool {
         needsFollowUp = false
-        recovery = recovery.filter { $0.value.expires > now }
+        recovery.removeAll { $0.expires <= now }
         guard let reference else { resetObservation(); return false }
         let visible = Set(live.map(\.id))
         let missing = reference.windowIDs.subtracting(visible).subtracting(excluding)
@@ -54,15 +55,19 @@ public struct SpaceScan {
         confirmed = true
         needsFollowUp = true
         // Real closes must eventually reflow. Keep a short-lived copy for slow apps.
-        recovery[id] = Recovery(snapshot: reference, ids: missing, expires: now + 15)
+        // A second disappearance must not discard the first window's column.
+        recovery.append(Recovery(space: id, snapshot: reference, ids: missing, expires: now + 15))
+        if recovery.count > 32 { recovery.removeFirst() }
         return false
     }
 
     public func reinsert(in strip: inout Strip, space: UInt64, live: [SavedWindow], now: TimeInterval) {
-        guard let previous = recovery[space], previous.expires > now,
-              let original = previous.snapshot.survivingLayout(live) else { return }
-        for id in original.order where previous.ids.contains(id) {
-            strip.insertMissing(id, from: original)
+        // Restore newer neighbors first so earlier columns have anchors.
+        for previous in recovery.reversed() where previous.space == space && previous.expires > now {
+            guard let original = previous.snapshot.survivingLayout(live) else { continue }
+            for id in original.order where previous.ids.contains(id) {
+                strip.insertMissing(id, from: original)
+            }
         }
     }
 }

@@ -345,7 +345,7 @@ final class Manager: NSObject, NSApplicationDelegate {
         focusWatch = nil
         guard let window else { return }
         let record = window.record
-        let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
+        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self, self.lastSpace == record.space, self.lastIDs.first == record.id,
                       !self.movingWindow, self.spaceSync == nil else { self?.focusWatch?.invalidate(); return }
@@ -361,7 +361,7 @@ final class Manager: NSObject, NSApplicationDelegate {
                 self.run(nil)
             }
         }
-        timer.tolerance = 0.04
+        timer.tolerance = 0.015
         focusWatch = timer
         RunLoop.main.add(timer, forMode: .common)
     }
@@ -373,7 +373,8 @@ final class Manager: NSObject, NSApplicationDelegate {
         returnWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
             guard let self, !self.movingWindow, self.spaceSync == nil,
-                  self.lastSpace == closed.space, self.lastIDs.first == target.id,
+                  self.lastSpace == closed.space,
+                  self.lastIDs.first == target.id || self.lastIDs.first == closed.id,
                   Desktop.currentID() == closed.space, AXIsProcessTrusted(),
                   let owner = NSWorkspace.shared.frontmostApplication,
                   owner.processIdentifier == closed.pid || owner.bundleIdentifier == "com.apple.finder",
@@ -408,7 +409,7 @@ final class Manager: NSObject, NSApplicationDelegate {
             self.enqueue(after: 320)
         }
         returnWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? 0.025 : 0.09), execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? 0 : 0.09), execute: work)
     }
 
     @objc private func applicationActivated(_ note: Notification) {
@@ -645,7 +646,18 @@ final class Manager: NSObject, NSApplicationDelegate {
                 }
                 scanRetry = work
                 DispatchQueue.main.asyncAfter(deadline: .now() + (waiting ? 0.21 : 1.5), execute: work)
-                if waiting { return }
+                if waiting {
+                    // Focus can return before it is safe to prune the saved layout.
+                    let live = windows.map(\.record)
+                    if command == nil, !pending, lastSpace == space, spaceSync == nil,
+                       let closed = spaceFocus.closedFocus(in: space, previous: lastIDs.first, live: live),
+                       Set(lastIDs).subtracting(live.map(\.id)) == [closed.id],
+                       let preferred = spaceFocus.preferred(in: space, live: live),
+                       let target = windows.first(where: { $0.id == preferred.id }) {
+                        recoverAfterClose(closed, target: target, began: ProcessInfo.processInfo.systemUptime)
+                    }
+                    return
+                }
             }
         }
         if command == .tile && windows.isEmpty && (!pending || retry >= 3) {

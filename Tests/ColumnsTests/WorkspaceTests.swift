@@ -142,3 +142,23 @@ private func member(_ id: UInt32, launch: Double = 1) -> SavedWindow {
         #expect(scan.needsFollowUp == settled)
     }
 }
+
+@Test func overlappingAbsencesPreserveFullWidth() {
+    var strip = Strip()
+    strip.update(windows: [1,2,3], focused: 1)
+    _ = strip.navigate(.fullWidth, from: 1)
+    var scan = SpaceScan()
+    for (time, remaining) in [(0.0, [UInt32(2),3]), (1.0, [UInt32(3)])] {
+        let snapshot = LayoutSnapshot(strip, members: strip.order.map { member($0) })
+        let live = remaining.map { member($0) }
+        for step in [0.0, 0.7] {
+            _ = scan.shouldWait(space: 4, reference: snapshot, live: live, excluding: [], now: time + step)
+        }
+        strip.update(windows: remaining, focused: 3)
+    }
+    scan.reinsert(in: &strip, space: 4, live: [member(1),member(2),member(3)], now: 2)
+    strip.update(windows: [3,2,1], focused: 1)
+    #expect(strip.order == [1,2,3])
+    let frames = strip.allFrames(in: screen, minimums: [1:.zero,2:.zero,3:.zero], focus: 1)
+    #expect(frames[1]?.width == 2536)
+}
