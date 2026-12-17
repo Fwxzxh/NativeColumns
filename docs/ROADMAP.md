@@ -2,6 +2,20 @@
 
 El [historial](../CHANGELOG.md) enumera lo entregado. La prioridad es que el cambio de foco y de modo sea predecible en los escritorios nativos. Estas tareas son propuestas abiertas.
 
+## Estabilidad y experiencia de uso
+
+- [ ] Verificar el retorno de foco y la colocación con distintas apps al cerrar, minimizar, ocultar y restaurar.
+- [ ] Probar cambios rápidos de Space y foco en Mission Control, además de las simulaciones del motor.
+- [ ] Comprobar la regla actual de Bitwarden cuando Ardia vuelva a solicitar una passkey.
+
+## TODO · Reglas configurables (pendiente)
+
+- [ ] Definir reglas por aplicación con modo flotante, tiling y ancho inicial opcional.
+- [ ] Permitir excepciones por ventana o tipo de diálogo, como las solicitudes de Bitwarden en Ardia.
+- [ ] Crear, editar y eliminar reglas desde la ventana enfocada en el panel.
+- [ ] Explicar qué regla ganó y cómo interactúa con las excepciones manuales y el modo del escritorio.
+- [ ] Guardar y aplicar los cambios sin recompilar. Probar ventanas normales y auxiliares de la misma app.
+
 ## Pestañas por columna
 
 - [ ] Validar ⌘Tab, el Dock, Mission Control y cambios de Space con varias columnas de pestañas en aplicaciones reales.
@@ -28,4 +42,4 @@ El [historial](../CHANGELOG.md) enumera lo entregado. La prioridad es que el cam
 - [ ] Definir el comportamiento al conectar o retirar un segundo monitor.
 - [ ] Permitir personalizar atajos y mostrar conflictos individuales.
 - [ ] Exponer apariencia y movimiento a través de la interfaz de comandos y la skill.
-- [ ] Evaluar reglas por aplicación y restauración tras reabrir apps sin confundir documentos distintos.
+- [ ] Evaluar la restauración tras reabrir apps sin confundir documentos distintos.

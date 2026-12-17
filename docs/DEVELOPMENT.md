@@ -46,3 +46,9 @@ Conservar el mismo escritorio y la misma columna enfocada entre corridas. Activa
 Cerrar la ventana sin terminar la app y medir hasta que la aplicación previa vuelva al frente. Repetir desde una columna de ancho completo y desde una con pestañas. Al terminar, comparar orden, grupos, anchos y modo de pestañas de los escritorios guardados.
 
 Para una apertura animada, separar el tiempo hasta el borde de entrada del tiempo hasta el final de la animación. Comprobar que el marco no aparezca brevemente en la columna de destino antes de alcanzar el borde. La nueva ventana debe mantener su ancho mientras se desplaza junto a la anterior. Si la app limita el tamaño fuera de pantalla, se permite el ajuste intermedio dentro del escritorio. Repetir con Reducir movimiento para verificar la colocación directa.
+
+## Minimización y cambios de escritorio
+
+Con dos aplicaciones en tiling, anotar el marco de una ventana temporal y minimizarla. Volver a activarla desde el Dock y comparar el marco. Repetir ocultando la app con ⌘H. Si la ventana regresa en segundo plano, su columna puede quedar al borde hasta que reciba el foco. Repetir después de más de 15 segundos y con cambios de Space. Comprobar que un clic en otra ventana o un diálogo activo impida la recuperación automática del foco.
+
+Las pruebas de WorkspaceTests simulan 1.000 cambios entre cuatro escritorios y una ausencia de una hora con ventanas agrupadas. La integración con Mission Control se comprueba por separado en macOS.

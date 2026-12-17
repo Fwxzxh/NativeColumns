@@ -1,4 +1,4 @@
-# NativeColumns 0.33
+# NativeColumns 0.34
 
 Gestor experimental para macOS con un monitor y escritorios de Mission Control. El icono de la barra de menús muestra la distribución y el número del escritorio actual. Haz clic para abrir el centro de control o usa ⌃⌥, para abrir Configuración.
 

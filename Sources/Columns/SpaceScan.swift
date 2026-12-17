@@ -9,7 +9,7 @@ public struct SpaceScan {
     private struct Recovery {
         let space: UInt64
         let snapshot: LayoutSnapshot
-        let ids: Set<UInt32>
+        var ids: Set<UInt32>
         let expires: TimeInterval
     }
     private var recovery: [Recovery] = []
@@ -38,7 +38,8 @@ public struct SpaceScan {
         guard !missing.isEmpty else { resetObservation(); return false }
         // Only bypass the grace period for a confirmed destruction on the same Space.
         // Hidden, minimized and temporarily inaccessible windows still exist in WindowServer.
-        if !visible.isEmpty, let all = existing(), visible.isSubset(of: all), missing.isDisjoint(with: all) {
+        let known = existing()
+        if sameDesktop, !visible.isEmpty, let all = known, visible.isSubset(of: all), missing.isDisjoint(with: all) {
             resetObservation()
             return false
         }
@@ -54,20 +55,35 @@ public struct SpaceScan {
         guard !confirmed else { return false }
         confirmed = true
         needsFollowUp = true
-        // Real closes must eventually reflow. Keep a short-lived copy for slow apps.
-        // A second disappearance must not discard the first window's column.
-        recovery.append(Recovery(space: id, snapshot: reference, ids: missing, expires: now + 15))
-        if recovery.count > 32 { recovery.removeFirst() }
+        // Keep only the latest reference for each missing ID. Minimized and
+        // hidden windows can stay in WindowServer much longer than a slow scan.
+        for i in recovery.indices where recovery[i].space == id {
+            recovery[i].ids.subtract(missing)
+        }
+        recovery.removeAll { $0.ids.isEmpty }
+        let retained = missing.intersection(known ?? [])
+        let transient = missing.subtracting(retained)
+        if !transient.isEmpty {
+            recovery.append(Recovery(space: id, snapshot: reference, ids: transient, expires: now + 15))
+        }
+        if !retained.isEmpty {
+            recovery.append(Recovery(space: id, snapshot: reference, ids: retained, expires: .infinity))
+        }
+        if recovery.count > 32 { recovery.removeFirst(recovery.count - 32) }
         return false
     }
 
-    public func reinsert(in strip: inout Strip, space: UInt64, live: [SavedWindow], now: TimeInterval) {
+    public mutating func reinsert(in strip: inout Strip, space: UInt64, live: [SavedWindow], now: TimeInterval) {
         // Restore newer neighbors first so earlier columns have anchors.
-        for previous in recovery.reversed() where previous.space == space && previous.expires > now {
+        for i in recovery.indices.reversed() {
+            let previous = recovery[i]
+            guard previous.space == space, previous.expires > now else { continue }
             guard let original = previous.snapshot.survivingLayout(live) else { continue }
             for id in original.order where previous.ids.contains(id) {
                 strip.insertMissing(id, from: original)
+                recovery[i].ids.remove(id)
             }
         }
+        recovery.removeAll { $0.ids.isEmpty }
     }
 }

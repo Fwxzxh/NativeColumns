@@ -1,5 +1,11 @@
 # Historial de NativeColumns
 
+## 0.34 · 2026-12-17
+
+- El foco puede volver durante la animación de cierre cuando Accesibilidad confirma que la app ya no tiene ventanas ni foco. Se vuelve a comprobar el escritorio, el destino y la interacción antes de activarlo.
+- El desplazamiento al abrir y cerrar ventanas conserva el sentido del movimiento al aplicar las posiciones de las columnas.
+- Una ventana minimizada u oculta que sigue registrada en WindowServer puede recuperar su columna después de 15 segundos. Se conservan hasta 32 referencias temporales en memoria y se valida la identidad de cada ventana antes de reincorporarla.
+
 ## 0.33 · 2026-12-16
 
 - NativeColumns deja flotantes las solicitudes de passkey de Bitwarden en Ardia que coinciden con el tamaño del panel y tienen un título compatible o aún no disponible.

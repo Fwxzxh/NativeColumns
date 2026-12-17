@@ -353,12 +353,17 @@ final class Manager: NSObject, NSApplicationDelegate {
                       let owner = NSWorkspace.shared.frontmostApplication,
                       owner.processIdentifier == record.pid || owner.bundleIdentifier == "com.apple.finder",
                       let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow, record.id)
-                        as? [[String: Any]],
-                      rows.first?["kCGWindowIsOnscreen"] as? Bool != true,
-                      Desktop.currentID() == record.space else { return }
-                self.focusWatch?.invalidate()
+                        as? [[String: Any]] else { return }
+                let visible = rows.first?["kCGWindowIsOnscreen"] as? Bool == true
+                if visible {
+                    guard owner.processIdentifier == record.pid, Window.isFading(rows.first),
+                          Window.focusReading() == .missing,
+                          Window.hasNoWindows(record.pid) else { return }
+                }
+                guard Desktop.currentID() == record.space else { return }
+                if !visible { self.focusWatch?.invalidate() }
                 self.cache = nil
-                self.run(nil)
+                self.run(nil, fading: visible ? record.id : nil)
             }
         }
         timer.tolerance = 0.015
@@ -390,8 +395,17 @@ final class Manager: NSObject, NSApplicationDelegate {
                 row["kCGWindowOwnerPID"] as? pid_t == owner.processIdentifier
                     && row["kCGWindowLayer"] as? Int == 0
             }
+            // A closed NSWindow can remain visible during AppKit's fade.
+            // Never infer closure from transparency alone.
+            let fading = rows.first { $0["kCGWindowNumber"] as? UInt32 == closed.id }
+            let relinquished = owner.processIdentifier == closed.pid && reading == .missing
+                && Window.isFading(fading) && !rows.contains {
+                    $0["kCGWindowOwnerPID"] as? pid_t == closed.pid
+                        && $0["kCGWindowLayer"] as? Int == 0
+                        && $0["kCGWindowNumber"] as? UInt32 != closed.id
+                } && Window.hasNoWindows(closed.pid)
             guard (reading != .unavailable || !ownerHasWindow),
-                  !visible.contains(closed.id), visible.contains(target.id) else {
+                  !visible.contains(closed.id) || relinquished, visible.contains(target.id) else {
                 if attempt < 3 {
                     self.recoverAfterClose(closed, target: target, began: began, attempt: attempt + 1)
                 }
@@ -549,7 +563,7 @@ final class Manager: NSObject, NSApplicationDelegate {
         _ = save()
     }
 
-    private func run(_ command: Command?, retry: Int = 0, eventTime: Double? = nil) {
+    private func run(_ command: Command?, retry: Int = 0, eventTime: Double? = nil, fading: UInt32? = nil) {
         if command == .settings {
             monitor.togglePanel()
             return
@@ -595,7 +609,7 @@ final class Manager: NSObject, NSApplicationDelegate {
             Performance.shared.hits += 1
         } else {
             cache = nil
-            windows = Window.scan(desktop) { pending = true }
+            windows = Window.scan(desktop, fading: fading) { pending = true }
             if eventTime != nil { Performance.shared.scans += 1 }
         }
         // The Space may have changed while waiting for AX responses.
@@ -638,8 +652,7 @@ final class Manager: NSObject, NSApplicationDelegate {
             let waiting = scan.shouldWait(space: space, reference: reference, live: windows.map(\.record),
                                           excluding: exceptions, now: ProcessInfo.processInfo.systemUptime,
                                           sameDesktop: lastSpace == space && !pending && spaceSync == nil) {
-                guard lastSpace == space, !pending, spaceSync == nil else { return nil }
-                return Window.visibleIDs(includingOffscreen: true)
+                Window.visibleIDs(includingOffscreen: true)
             }
             if waiting || scan.needsFollowUp {
                 // Check once more after a confirmed absence: a late AX window may not send a creation event.

@@ -100,7 +100,8 @@ final class ScrollAnimation: NSObject {
         let delta = slides.map { $0.path.target.minX - $0.path.startX }
             .max { abs($0) < abs($1) } ?? travel
         // Keep the short timing for resizes, but allow enough frames for long slides.
-        timing = Timing(style: style, speed: speed, distance: reflow ? max(320, abs(delta)) : delta,
+        let distance = reflow ? copysign(max(320, abs(delta)), delta) : delta
+        timing = Timing(style: style, speed: speed, distance: distance,
                         velocity: reflow ? nil : carry)
         // The order is fixed for the transition. Traverse it backwards while braking.
         slides.sort { $0.path.target.minX < $1.path.target.minX }

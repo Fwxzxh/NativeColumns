@@ -122,7 +122,7 @@ private func member(_ id: UInt32, launch: Double = 1) -> SavedWindow {
     for (known, wait) in [([1,2,3],true), ([1,2],true), ([],true), ([1],false), ([1,9],false)] {
         var scan = SpaceScan()
         let result = scan.shouldWait(space: 4, reference: original, live: [member(1)],
-                                     excluding: [], now: 0, existing: { Set(known.map(UInt32.init)) })
+                                     excluding: [], now: 0, sameDesktop: true, existing: { Set(known.map(UInt32.init)) })
         #expect(result == wait)
     }
 }
@@ -161,4 +161,55 @@ private func member(_ id: UInt32, launch: Double = 1) -> SavedWindow {
     #expect(strip.order == [1,2,3])
     let frames = strip.allFrames(in: screen, minimums: [1:.zero,2:.zero,3:.zero], focus: 1)
     #expect(frames[1]?.width == 2536)
+}
+
+@Test func minimizedAndHiddenWindowsSurviveLongAbsencesAndSpaceChanges() {
+    var strip = Strip()
+    strip.update(windows: [1,2,3,4], focused: 1)
+    _ = strip.navigate(.fullWidth, from: 1)
+    _ = strip.navigate(.moveLeft, from: 3)
+    _ = strip.navigate(.toggleTabs, from: 3)
+    let members = strip.order.map { member($0) }
+    let reference = LayoutSnapshot(strip, members: members)
+    var scan = SpaceScan()
+    for t in [0.0, 0.7] {
+        _ = scan.shouldWait(space: 4, reference: reference, live: [member(2),member(4)],
+                            excluding: [], now: t, existing: { [1,2,3,4] })
+    }
+    strip.update(windows: [2,4], focused: 4)
+    scan.resetObservation()
+    var wrong = strip
+    scan.reinsert(in: &wrong, space: 5, live: members, now: 60)
+    scan.reinsert(in: &wrong, space: 4, live: [member(1, launch: 7),member(2),member(4)], now: 70)
+    #expect(wrong.order == [2,4])
+    scan.reinsert(in: &strip, space: 4, live: members, now: 3600)
+    #expect(strip.order == [1,2,3,4])
+    #expect(strip.tabGroups.first?.ids == [2,3])
+    let sizes = Dictionary(uniqueKeysWithValues: members.map { ($0.id, CGSize.zero) })
+    #expect(strip.allFrames(in: screen, minimums: sizes, focus: 1)[1]?.width == 2536)
+    scan.reinsert(in: &wrong, space: 4, live: members, now: 3601)
+    #expect(wrong.order == [2,4])
+}
+
+@Test func rapidSpaceChangesNeverConfirmAnUnsettledPartialScan() {
+    var strip = Strip()
+    strip.update(windows: [1,2], focused: 1)
+    var scan = SpaceScan()
+    var focus = SpaceFocus()
+    for i in 0..<1000 {
+        let space = UInt64(i % 4 + 1)
+        let live = strip.order.map { SavedWindow(space: space, id: $0, pid: 42, launch: member($0).launch, frame: screen) }
+        let snapshot = LayoutSnapshot(strip, members: live)
+        let now = Double(i) * 0.06
+        scan.resetObservation()
+        let wait = scan.shouldWait(space: space, reference: snapshot, live: [live[0]],
+                                   excluding: [], now: now, existing: { [1] })
+        #expect(wait)
+        let settled = scan.shouldWait(space: space, reference: snapshot, live: live,
+                                      excluding: [], now: now + 0.03)
+        #expect(!settled)
+        let selected = live[(i / 4) % 2]
+        focus.remember(selected)
+        #expect(focus.preferred(in: space, live: live) == selected)
+    }
 }

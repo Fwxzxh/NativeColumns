@@ -130,7 +130,18 @@ struct Window {
         return nil
     }
 
-    static func scan(_ desktop: Desktop, restoring: Journal? = nil, pending: () -> Void = {}) -> [Window] {
+    static func isFading(_ row: [String: Any]?) -> Bool {
+        guard let alpha = row?["kCGWindowAlpha"] as? Double else { return false }
+        return alpha >= 0 && alpha < 0.45
+    }
+
+    static func hasNoWindows(_ pid: pid_t) -> Bool {
+        let root = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(root, 0.05)
+        return (attribute(root, kAXWindowsAttribute) as? [AXUIElement])?.isEmpty == true
+    }
+
+    static func scan(_ desktop: Desktop, restoring: Journal? = nil, fading: UInt32? = nil, pending: () -> Void = {}) -> [Window] {
         guard let symbol = windowID,
               let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0)
                 as? [[String: Any]] else { return [] }
@@ -155,7 +166,10 @@ struct Window {
                     if number(element, &key) == 0 { cache[pid]?[key] = element }
                 }
             }
-            guard let ax = cache[pid]?[id] else { pending(); continue }
+            guard let ax = cache[pid]?[id] else {
+                if id != fading || !isFading(row) { pending() }
+                continue
+            }
             let result = decision(app, ax, layer: 0, area: desktop.area, size: frame.size)
             let record = SavedWindow(space: desktop.id, id: id, pid: pid, launch: launch, frame: frame)
             if result.mode == .deferred { pending() }
