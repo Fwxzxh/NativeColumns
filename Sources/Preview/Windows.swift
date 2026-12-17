@@ -72,15 +72,35 @@ struct Window {
         return result
     }
 
-    static func focusedID() -> UInt32? {
+    static func visibleIDs() -> Set<UInt32>? {
+        guard let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0)
+                as? [[String: Any]] else { return nil }
+        return Set(rows.compactMap { $0["kCGWindowNumber"] as? UInt32 })
+    }
+
+    enum FocusReading: Equatable {
+        case window(UInt32), missing, unavailable
+    }
+
+    static func focusReading() -> FocusReading {
         guard let app = NSWorkspace.shared.frontmostApplication,
-              let symbol = windowID else { return nil }
+              let symbol = windowID else { return .unavailable }
         let root = AXUIElementCreateApplication(app.processIdentifier)
         AXUIElementSetMessagingTimeout(root, 0.2)
-        guard let value = attribute(root, kAXFocusedWindowAttribute),
-              CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+        var result: CFTypeRef?
+        let status = AXUIElementCopyAttributeValue(root, kAXFocusedWindowAttribute as CFString, &result)
+        if status == .noValue { return .missing }
+        guard status == .success, let value = result,
+              CFGetTypeID(value) == AXUIElementGetTypeID() else { return .unavailable }
         var id: UInt32 = 0
-        return unsafeBitCast(symbol, to: AXID.self)(value as! AXUIElement, &id) == 0 ? id : nil
+        let error = unsafeBitCast(symbol, to: AXID.self)(value as! AXUIElement, &id)
+        if error == AXError.invalidUIElement.rawValue { return .missing }
+        return error == 0 && id != 0 ? .window(id) : .unavailable
+    }
+
+    static func focusedID() -> UInt32? {
+        if case let .window(id) = focusReading() { return id }
+        return nil
     }
 
     static func scan(_ desktop: Desktop, restoring: Journal? = nil, pending: () -> Void = {}) -> [Window] {

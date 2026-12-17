@@ -50,6 +50,8 @@ La caché individual intenta recuperar la fila junto a las ventanas originales y
 
 En **Escritorios** elige el modo de cada Space. Se recuerda por identificador del escritorio, aunque cambie su número en Mission Control. Los escritorios nuevos empiezan en flotante. Los cambios en otros escritorios se aplican al visitarlos.
 
+Al volver a un escritorio en tiling, NativeColumns intenta recuperar la última ventana gestionada que tenía el foco si macOS lo dejó sin destino o apuntando a una ventana desaparecida, por ejemplo tras cerrar un vídeo flotante. Durante el primer segundo comprueba que la ventana siga visible en ese escritorio y pertenezca al mismo proceso. Si otra ventana conserva el foco o haces clic al volver, respeta tu elección.
+
 Al pasar a flotante se guardan las columnas, las pilas, sus tamaños, el foco y el desplazamiento. Al volver a tiling se recuperan las ventanas que siguen abiertas en ese escritorio y se añaden las nuevas al final. Mientras se usa tiling se guarda además una copia tras 0.8 segundos de inactividad. La caché se guarda en frames.json y no vuelve a abrir aplicaciones. Las excepciones individuales se recuerdan para esa ventana.
 
 En **Márgenes** ajusta cada borde y la separación interior entre 0 y 80 pt. Los cinco valores empiezan en 12 pt y se aplican a todos los escritorios en tiling. El superior se cuenta desde el borde inferior de la barra de menús cuando está visible.

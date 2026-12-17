@@ -78,6 +78,8 @@ final class Manager: NSObject, NSApplicationDelegate {
     private var scan = SpaceScan()
     private var scanRetry: DispatchWorkItem?
     private var spaceSync: DispatchWorkItem?
+    private var spaceFocus = SpaceFocus()
+    private var returnWork: DispatchWorkItem?
     private var lastIDs: [UInt32] = []
     private var lastSpace: UInt64?
     private static let signature: UInt32 = 0x4E434F4C
@@ -95,7 +97,7 @@ final class Manager: NSObject, NSApplicationDelegate {
             MainActor.assumeIsolated { self?.refreshKeyboard(force: false) }
         }
         let center = NSWorkspace.shared.notificationCenter
-        center.addObserver(self, selector: #selector(spaceChanged), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        center.addObserver(self, selector: #selector(spaceChanged(_:)), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
         center.addObserver(self, selector: #selector(focusChanged), name: NSWorkspace.didActivateApplicationNotification, object: nil)
         for name in [NSWorkspace.didHideApplicationNotification, NSWorkspace.didUnhideApplicationNotification,
                      NSWorkspace.didTerminateApplicationNotification] {
@@ -113,7 +115,7 @@ final class Manager: NSObject, NSApplicationDelegate {
             guard let self, let desktop = Desktop.current() else { return }
             self.run(self.layouts[desktop.id] == nil ? .tile : .restore)
         }
-        NotificationCenter.default.addObserver(self, selector: #selector(spaceChanged),
+        NotificationCenter.default.addObserver(self, selector: #selector(spaceChanged(_:)),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
         monitor.permissionChanged = { [weak self] in
             self?.cache = nil
@@ -268,7 +270,10 @@ final class Manager: NSObject, NSApplicationDelegate {
         }
     }
 
-    @objc private func spaceChanged() {
+    @objc private func spaceChanged(_ notification: Notification) {
+        returnWork?.cancel()
+        let entering = notification.name == NSWorkspace.activeSpaceDidChangeNotification
+        let began = ProcessInfo.processInfo.systemUptime
         spaceSync?.cancel()
         scanRetry?.cancel()
         scan.resetObservation()
@@ -283,11 +288,51 @@ final class Manager: NSObject, NSApplicationDelegate {
         navigation(false)
         lastSpace = nil
         let work = DispatchWorkItem { [weak self] in
-            self?.spaceSync = nil
-            self?.syncNavigation()
+            guard let self else { return }
+            self.spaceSync = nil
+            let destination = Desktop.currentID()
+            self.syncNavigation()
+            if entering, let destination {
+                self.checkReturnFocus(destination, began: began)
+            }
         }
         spaceSync = work
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
+    }
+
+    // WindowServer and AX can settle at different times after Mission Control.
+    // Retry briefly if the overlay is still visible or the target isn't ready.
+    private func checkReturnFocus(_ space: UInt64, began: TimeInterval, attempt: Int = 0) {
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.movingWindow, AXIsProcessTrusted(),
+                  let desktop = Desktop.current(), desktop.id == space,
+                  let layout = self.layouts[space], !self.animation.isRunning,
+                  NSEvent.pressedMouseButtons == 0 else { return }
+            let reading = Window.focusReading()
+            var focused: UInt32?
+            if case let .window(id) = reading {
+                if layout.order.contains(id), desktop.contains(id) { return }
+                focused = id
+            }
+            @MainActor func retry() {
+                if attempt < 3 { self.checkReturnFocus(space, began: began, attempt: attempt + 1) }
+            }
+            guard reading != .unavailable, let visible = Window.visibleIDs() else { retry(); return }
+            if let focused, visible.contains(focused) { retry(); return }
+            let members = Set(layout.order)
+            let windows = Window.scan(desktop).filter { members.contains($0.id) }
+            guard Desktop.currentID() == space else { return }
+            guard let target = self.spaceFocus.recovery(in: space, live: windows.map(\.record),
+                                                       focused: focused, visible: visible),
+                  let selected = windows.first(where: { $0.id == target.id }) else { retry(); return }
+            guard Window.focusReading() == reading, desktop.contains(target.id), Desktop.currentID() == space,
+                  NSEvent.pressedMouseButtons == 0,
+                  CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDown)
+                    > ProcessInfo.processInfo.systemUptime - began else { return }
+            self.activateWindow(selected)
+        }
+        returnWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? 0.18 : 0.32), execute: work)
     }
 
     @objc private func focusChanged() {
@@ -360,6 +405,8 @@ final class Manager: NSObject, NSApplicationDelegate {
     }
 
     private func restore(_ desktop: Desktop, _ windows: [Window]) {
+        returnWork?.cancel()
+        spaceFocus.clear(desktop.id)
         scanRetry?.cancel()
         scan.resetObservation()
         snapshot(desktop.id)
@@ -508,7 +555,8 @@ final class Manager: NSObject, NSApplicationDelegate {
             navigation(false)
             return
         }
-        let front = focused.flatMap { ids.contains($0) ? $0 : nil } ?? first
+        let front = focused.flatMap { ids.contains($0) ? $0 : nil }
+            ?? spaceFocus.preferred(in: desktop.id, live: windows.map(\.record))?.id ?? first
         if layouts[desktop.id] != nil && !navigation(eligible && ids.count > 1) { NSSound.beep(); return }
         if command == nil {
             if lastSpace == desktop.id && ids == lastIDs && lastIDs.first == front { return }
@@ -571,6 +619,7 @@ final class Manager: NSObject, NSApplicationDelegate {
         let flush = DispatchWorkItem { [weak self] in self?.flushLayouts() }
         snapshotTimer = flush
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: flush)
+        if eligible || recalled?.current == selected.id { spaceFocus.remember(selected.record) }
         lastSpace = desktop.id
         lastIDs = [focus] + ids.filter { $0 != focus }
         observe(windows)
@@ -606,10 +655,14 @@ final class Manager: NSObject, NSApplicationDelegate {
         guard !movingWindow, AXIsProcessTrusted(), let desktop = Desktop.current(), desktop.id == item.space,
               let selected = Window.scan(desktop).first(where: { $0.record.matches(item) }),
               Desktop.currentID() == desktop.id, desktop.contains(item.id) else { NSSound.beep(); return }
+        activateWindow(selected)
+    }
+
+    private func activateWindow(_ selected: Window) {
         expectedFocus = nil
         if !selected.app.isActive { selected.app.activate() }
         AXUIElementSetAttributeValue(selected.ax, kAXMainAttribute as CFString, kCFBooleanTrue)
-        AXUIElementSetAttributeValue(AXUIElementCreateApplication(item.pid), kAXFocusedWindowAttribute as CFString, selected.ax)
+        AXUIElementSetAttributeValue(AXUIElementCreateApplication(selected.record.pid), kAXFocusedWindowAttribute as CFString, selected.ax)
         AXUIElementPerformAction(selected.ax, kAXRaiseAction as CFString)
         focusChanged()
         monitor.schedule()
