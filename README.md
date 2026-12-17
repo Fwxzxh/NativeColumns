@@ -1,4 +1,4 @@
-# NativeColumns 0.28
+# NativeColumns 0.29
 
 Gestor experimental para macOS con un monitor y escritorios de Mission Control. El icono de la barra de menús muestra la distribución y el número del escritorio actual. Haz clic para abrir el centro de control o usa ⌃⌥, para abrir Configuración.
 
@@ -130,6 +130,8 @@ Cada Space mantiene su propio desplazamiento y las columnas conservan su ancho a
 Para probarlo, deja Ghostty a la izquierda y Ardia a la derecha. Enfoca Ardia, pulsa ⌥⇧F y regresa a Ghostty con ⌥←. La mitad izquierda de Ardia debería seguir visible a la derecha. Vuelve con ⌥→. Usa ⌥⇧F de nuevo para recuperar su proporción anterior, o ⌥⇧B para equilibrar todas las columnas.
 
 ### Movimiento
+
+Al cerrar la ventana enfocada, si macOS deja el foco vacío, NativeColumns busca la última ventana disponible en ese escritorio. Si ya hay otra ventana enfocada, respeta la selección.
 
 Al abrir una ventana nueva con foco en un escritorio ya organizado, NativeColumns la coloca directamente a la derecha de la columna activa. Las demás ventanas se desplazan y ajustan su tamaño. El ajuste corto dura unos 190 ms en modo Nativo a 1× y los desplazamientos largos tienen más tiempo. Una app puede mostrar su posición inicial antes de que Accesibilidad permita moverla. El estilo Instantáneo y Reducir movimiento desactivan la transición. Las ventanas que requieren redimensionarse fuera del área útil se ajustan directamente.
 

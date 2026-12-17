@@ -1,21 +1,33 @@
 // Remember actual managed windows, not the transient frontmost overlay.
 // A window number alone can be recycled after a process restarts.
 public struct SpaceFocus {
-    private var last: [UInt64: SavedWindow] = [:]
+    private var history: [UInt64: [SavedWindow]] = [:]
 
     public init() {}
 
     public mutating func remember(_ window: SavedWindow) {
-        last[window.space] = window
+        var recent = history[window.space] ?? []
+        recent.removeAll { $0.id == window.id }
+        recent.insert(window, at: 0)
+        history[window.space] = Array(recent.prefix(32))
     }
 
     public mutating func clear(_ space: UInt64) {
-        last[space] = nil
+        history[space] = nil
     }
 
     public func preferred(in space: UInt64, live: [SavedWindow]) -> SavedWindow? {
-        guard let saved = last[space] else { return nil }
-        return live.first { saved.matches($0) }
+        for saved in history[space] ?? [] {
+            if let match = live.first(where: { saved.matches($0) }) { return match }
+        }
+        return nil
+    }
+
+    public func closedFocus(in space: UInt64, previous: UInt32?, live: [SavedWindow]) -> SavedWindow? {
+        guard let last = history[space]?.first, last.id == previous,
+              !live.contains(where: { $0.id == last.id }),
+              live.contains(where: { $0.space == space }) else { return nil }
+        return last
     }
 
     public func recovery(in space: UInt64, live: [SavedWindow], focused: UInt32?,

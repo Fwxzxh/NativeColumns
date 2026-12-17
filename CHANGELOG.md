@@ -1,5 +1,10 @@
 # Historial de NativeColumns
 
+## 0.29 · 2026-12-16
+
+- Recuperación del foco al cerrar la última ventana de una app que sigue activa. Cada escritorio guarda su historial de ventanas recientes y comprueba la identidad antes de reutilizarlo.
+- Se respeta el foco de ventanas flotantes y diálogos. Un cambio de escritorio o un nuevo clic cancela la recuperación pendiente.
+
 ## 0.28 · 2026-12-16
 
 - La ventana recién enfocada de una app nueva se observa desde la activación. Se solicita su posición final en cuanto está disponible y se reserva la animación para las ventanas existentes.

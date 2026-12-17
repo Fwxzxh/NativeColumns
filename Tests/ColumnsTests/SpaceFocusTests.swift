@@ -35,3 +35,18 @@ private func window(_ id: UInt32, space: UInt64 = 1, pid: Int32 = 10, launch: Do
     focus.clear(1)
     #expect(focus.preferred(in: 1, live: [window(2)]) == nil)
 }
+
+@Test func closingFrontRestoresMostRecentSurvivingWindow() {
+    var focus = SpaceFocus()
+    for id: UInt32 in [1,2,3,2,4] { focus.remember(window(id)) }
+    let live = [window(1), window(3), window(2)]
+    #expect(focus.closedFocus(in: 1, previous: 4, live: live) == window(4))
+    #expect(focus.preferred(in: 1, live: live) == window(2))
+    #expect(focus.preferred(in: 1, live: [window(1), window(3), window(2, launch: 7)]) == window(3))
+    #expect(focus.closedFocus(in: 1, previous: 3, live: live) == nil)
+    #expect(focus.closedFocus(in: 1, previous: 4, live: live + [window(4)]) == nil)
+    #expect(focus.closedFocus(in: 1, previous: 4, live: []) == nil)
+    #expect(focus.closedFocus(in: 1, previous: 4, live: [window(3, space: 2)]) == nil)
+    focus.clear(1)
+    #expect(focus.preferred(in: 1, live: live) == nil)
+}

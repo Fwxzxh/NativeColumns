@@ -16,6 +16,7 @@ final class Manager: NSObject, NSApplicationDelegate {
     private static let sendSignature: UInt32 = 0x4E435350
     private var movingWindow = false
     private var watchingKeys: Timer?
+    private var focusWatch: Timer?
     private let animation = ScrollAnimation()
     private var cache: NavigationCache?
     private var focusWork: DispatchWorkItem?
@@ -337,6 +338,79 @@ final class Manager: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? 0.18 : 0.32), execute: work)
     }
 
+    // Some apps retain a closed NSWindow and send no AX destruction notification.
+    // Check only the focused window, and rescan only if it disappears.
+    private func watchFocus(_ window: Window?) {
+        focusWatch?.invalidate()
+        focusWatch = nil
+        guard let window else { return }
+        let record = window.record
+        let timer = Timer(timeInterval: 0.2, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.lastSpace == record.space, self.lastIDs.first == record.id,
+                      !self.movingWindow, self.spaceSync == nil else { self?.focusWatch?.invalidate(); return }
+                guard !self.animation.isRunning,
+                      let owner = NSWorkspace.shared.frontmostApplication,
+                      owner.processIdentifier == record.pid || owner.bundleIdentifier == "com.apple.finder",
+                      let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow, record.id)
+                        as? [[String: Any]],
+                      rows.first?["kCGWindowIsOnscreen"] as? Bool != true,
+                      Desktop.currentID() == record.space else { return }
+                self.focusWatch?.invalidate()
+                self.cache = nil
+                self.run(nil)
+            }
+        }
+        timer.tolerance = 0.04
+        focusWatch = timer
+        RunLoop.main.add(timer, forMode: .common)
+    }
+
+    // After closing its last window an app can stay active with no key window.
+    // Only hand off focus if the same app (or an empty Finder desktop) still owns it.
+    private func recoverAfterClose(_ closed: SavedWindow, target: Window, began: TimeInterval,
+                                   attempt: Int = 0) {
+        returnWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.movingWindow, self.spaceSync == nil,
+                  self.lastSpace == closed.space, self.lastIDs.first == target.id,
+                  Desktop.currentID() == closed.space, AXIsProcessTrusted(),
+                  let owner = NSWorkspace.shared.frontmostApplication,
+                  owner.processIdentifier == closed.pid || owner.bundleIdentifier == "com.apple.finder",
+                  NSEvent.pressedMouseButtons == 0,
+                  CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDown)
+                    > ProcessInfo.processInfo.systemUptime - began else { return }
+            let reading = Window.focusReading()
+            if case let .window(id) = reading, id != closed.id { return }
+            guard let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0)
+                    as? [[String: Any]] else { return }
+            let visible = Set(rows.compactMap { $0["kCGWindowNumber"] as? UInt32 })
+            let ownerHasWindow = rows.contains { row in
+                row["kCGWindowOwnerPID"] as? pid_t == owner.processIdentifier
+                    && row["kCGWindowLayer"] as? Int == 0
+            }
+            guard (reading != .unavailable || !ownerHasWindow),
+                  !visible.contains(closed.id), visible.contains(target.id) else {
+                if attempt < 3 {
+                    self.recoverAfterClose(closed, target: target, began: began, attempt: attempt + 1)
+                }
+                return
+            }
+            guard let desktop = Desktop.current(), desktop.id == closed.space,
+                  desktop.contains(target.id), !target.app.isTerminated, !target.app.isHidden,
+                  Window.focusReading() == reading, NSWorkspace.shared.frontmostApplication == owner else { return }
+            self.activateWindow(target)
+            if Window.focusedID() == target.id {
+                self.spaceFocus.remember(target.record)
+                self.navigation(self.lastIDs.count > 1)
+            }
+            // Reconcile once more after any in-flight resize, even when activation was asynchronous.
+            self.enqueue(after: 320)
+        }
+        returnWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? 0.025 : 0.09), execute: work)
+    }
+
     @objc private func applicationActivated(_ note: Notification) {
         firstWindowWork?.cancel()
         guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
@@ -418,7 +492,8 @@ final class Manager: NSObject, NSApplicationDelegate {
                 let event = notification as String
                 MainActor.assumeIsolated {
                     switch event {
-                    case kAXFocusedWindowChangedNotification: manager.focusChanged()
+                    case kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification:
+                        manager.focusChanged()
                     case kAXWindowCreatedNotification:
                         manager.cache = nil
                         manager.enqueue(after: 0)
@@ -427,7 +502,7 @@ final class Manager: NSObject, NSApplicationDelegate {
                 }
             }, &value) == .success, let observer = value else { continue }
             let root = AXUIElementCreateApplication(pid)
-            for name in [kAXFocusedWindowChangedNotification, kAXWindowCreatedNotification,
+            for name in [kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification, kAXWindowCreatedNotification,
                          kAXUIElementDestroyedNotification, kAXWindowMiniaturizedNotification,
                          kAXWindowDeminiaturizedNotification] {
                 AXObserverAddNotification(observer, root, name as CFString, Unmanaged.passUnretained(self).toOpaque())
@@ -600,10 +675,10 @@ final class Manager: NSObject, NSApplicationDelegate {
         guard let first = ids.first else { navigation(false); return }
         let focused = Window.focusedID()
         let eligible = focused.map { ids.contains($0) } ?? false
-        // A close can leave focus on Finder or a floating panel. Reflow the remaining
-        // windows without activating them or enabling navigation for the floating app.
         let reflow = command == nil && lastSpace == desktop.id && layouts[desktop.id] != nil
             && Set(lastIDs) != Set(ids)
+        let closed = reflow && !eligible
+            ? spaceFocus.closedFocus(in: desktop.id, previous: lastIDs.first, live: windows.map(\.record)) : nil
         if !eligible && command != .tile && !reflow {
             navigation(false)
             return
@@ -682,12 +757,16 @@ final class Manager: NSObject, NSApplicationDelegate {
         lastSpace = desktop.id
         lastIDs = [focus] + ids.filter { $0 != focus }
         observe(windows)
+        watchFocus(ids.count > 1 ? selected : nil)
         let travel = oldOffset - strip.offset
         let animate = command != .tile && (reflow || travel != 0 || animation.isRunning)
         let config = monitor.preferences
         animation.apply(participants, frames: frames, desktop: desktop, travel: travel, reflow: reflow, arrivals: arrivals,
                         style: animate ? config.motionStyle : .instant, speed: config.motionSpeed, eventTime: eventTime)
         monitor.schedule()
+        if let closed {
+            recoverAfterClose(closed, target: selected, began: ProcessInfo.processInfo.systemUptime)
+        }
         guard eligible, Desktop.current()?.id == desktop.id else { return }
         // Restore the stacking order of other tab groups before raising the focused window.
         // AXRaise does not require activating the background application.
