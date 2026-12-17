@@ -257,6 +257,8 @@ final class FocusMonitor: NSObject {
             }
         }
         if panel.title != panelTitle { panel.title = panelTitle }
+        var bundle = ""
+        defer { if preferences.ruleBundle != bundle { preferences.ruleBundle = bundle } }
         var diagnosis = "Sin ventana compatible"
         var manual: Bool?
         defer { if preferences.windowFloating != manual { preferences.windowFloating = manual } }
@@ -302,12 +304,15 @@ final class FocusMonitor: NSObject {
                   let frame = CGRect(dictionaryRepresentation: dict),
                   frame.width > 0, frame.height > 0, frame.intersects(desktop.area)
             else { continue }
-            var result = Window.decision(app, ax, layer: layer, area: desktop.area, size: frame.size)
+            var result = Window.decision(app, ax, layer: layer, area: desktop.area, size: frame.size, id: id)
             if result.mode == .tiled, let number = row["kCGWindowNumber"] as? UInt32, !desktop.contains(number) {
                 result = Decision(.ignored, "Ventana compartida entre escritorios")
             }
+            if trusted, id != 0, result.mode == .tiled || result.mode == .floating {
+                bundle = app.bundleIdentifier?.lowercased() ?? ""
+            }
             if active, trusted, id != 0, result.mode == .tiled { manual = exception(desktop.id, id) }
-            if result.mode == .tiled && exception(desktop.id, id) {
+            if (result.mode == .tiled || result.mode == .floating) && exception(desktop.id, id) {
                 result = Decision(.floating, "Excepción de esta ventana")
             }
             diagnosis = !trusted && result.mode == .deferred

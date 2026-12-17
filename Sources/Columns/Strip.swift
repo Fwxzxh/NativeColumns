@@ -16,7 +16,11 @@ public struct Strip: Codable {
         // Optional so journals written before 0.23 still decode.
         var tabbed: Bool?
         var showsTabs: Bool { tabbed == true && ids.count > 1 }
-        init(_ id: UInt32) { ids = [id]; selected = id }
+        init(_ id: UInt32, initialWidth: Int? = nil) {
+            ids = [id]
+            selected = id
+            if let initialWidth { width = CGFloat(initialWidth) / 100 }
+        }
     }
     public internal(set) var offset: CGFloat = 0
     var columns: [Column] = []
@@ -27,6 +31,18 @@ public struct Strip: Codable {
     public init() {}
     public var order: [UInt32] { columns.flatMap(\.ids) }
     public var visible: [UInt32] { columns.dropFirst(first).prefix(2).flatMap(\.ids) }
+
+    public struct ColumnInfo: Encodable {
+        let ids: [UInt32]
+        let selected: UInt32
+        let width: CGFloat
+        let full, tabbed: Bool
+    }
+
+    public var columnInfo: [ColumnInfo] {
+        columns.map { ColumnInfo(ids: $0.ids, selected: $0.selected, width: $0.width,
+                                 full: $0.full, tabbed: $0.showsTabs) }
+    }
 
     public static let tabInset: CGFloat = 40
     public var tabGroups: [(ids: [UInt32], selected: UInt32)] {
@@ -42,13 +58,13 @@ public struct Strip: Codable {
     }
 
     // Keep the current column as the anchor even when the new window already has AX focus.
-    public mutating func insertOpening(_ id: UInt32) {
+    public mutating func insertOpening(_ id: UInt32, initialWidth: Int? = nil) {
         guard !order.contains(id), let current,
               let index = columns.firstIndex(where: { $0.ids.contains(current) }) else { return }
-        columns.insert(Column(id), at: index + 1)
+        columns.insert(Column(id, initialWidth: initialWidth), at: index + 1)
     }
 
-    public mutating func update(windows: [UInt32], focused: UInt32?) {
+    public mutating func update(windows: [UInt32], focused: UInt32?, initialWidths: [UInt32: Int] = [:]) {
         let anchor = columns.indices.contains(first) ? columns[first].selected : nil
         let incoming = Set(windows)
         for i in columns.indices {
@@ -60,7 +76,7 @@ public struct Strip: Codable {
         columns.removeAll { $0.ids.isEmpty }
         heights = heights.filter { incoming.contains($0.key) }
         var known = Set(order)
-        for id in windows where known.insert(id).inserted { columns.append(Column(id)) }
+        for id in windows where known.insert(id).inserted { columns.append(Column(id, initialWidth: initialWidths[id])) }
         if let anchor, let index = columns.firstIndex(where: { $0.ids.contains(anchor) }) { first = index }
         first = min(first, max(0, columns.count - 2))
         if let focused { select(focused) }

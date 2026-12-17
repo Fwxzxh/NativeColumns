@@ -28,10 +28,15 @@ enum Configuration {
     static let file = directory.appendingPathComponent("configuration.json")
     static let changed = Notification.Name("local.nativecolumns.configurationChanged")
     static let usage = "Uso: --config show | mode current|N tiling|floating | gaps top=8 bottom=12 left=12 right=12 inner=12"
+    private static func validRules(_ config: WorkspaceConfig) -> Bool {
+        let rules = config.rules ?? []
+        return rules.allSatisfy(\.valid) && Set(rules.map(\.id)).count == rules.count
+    }
+
     static func load() throws -> WorkspaceConfig {
         guard FileManager.default.fileExists(atPath: file.path) else { return WorkspaceConfig() }
         let value = try JSONDecoder().decode(WorkspaceConfig.self, from: Data(contentsOf: file))
-        guard value.gaps.valid else { throw CocoaError(.fileReadCorruptFile) }
+        guard value.gaps.valid, validRules(value) else { throw CocoaError(.fileReadCorruptFile) }
         return value
     }
     static func edit(_ change: (inout WorkspaceConfig) throws -> Void) throws -> WorkspaceConfig {
@@ -42,7 +47,7 @@ enum Configuration {
         guard flock(fd, LOCK_EX) == 0 else { throw CocoaError(.fileWriteUnknown) }
         var config = try load()
         try change(&config)
-        guard config.gaps.valid else { throw CocoaError(.fileWriteUnknown) }
+        guard config.gaps.valid, validRules(config) else { throw CocoaError(.fileWriteUnknown) }
         try JSONEncoder().encode(config).write(to: file, options: .atomic)
         return config
     }

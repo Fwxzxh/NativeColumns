@@ -7,14 +7,7 @@ El [historial](../CHANGELOG.md) enumera lo entregado. La prioridad es que el cam
 - [ ] Verificar el retorno de foco y la colocación con distintas apps al cerrar, minimizar, ocultar y restaurar.
 - [ ] Probar cambios rápidos de Space y foco en Mission Control, además de las simulaciones del motor.
 - [ ] Comprobar la regla actual de Bitwarden cuando Ardia vuelva a solicitar una passkey.
-
-## TODO · Reglas configurables (pendiente)
-
-- [ ] Definir reglas por aplicación con modo flotante, tiling y ancho inicial opcional.
-- [ ] Permitir excepciones por ventana o tipo de diálogo, como las solicitudes de Bitwarden en Ardia.
-- [ ] Crear, editar y eliminar reglas desde la ventana enfocada en el panel.
-- [ ] Explicar qué regla ganó y cómo interactúa con las excepciones manuales y el modo del escritorio.
-- [ ] Guardar y aplicar los cambios sin recompilar. Probar ventanas normales y auxiliares de la misma app.
+- [ ] Validar las reglas en macOS con ventanas normales y auxiliares de una misma app, cambios de título y excepciones manuales.
 
 ## Pestañas por columna
 
@@ -34,7 +27,7 @@ El [historial](../CHANGELOG.md) enumera lo entregado. La prioridad es que el cam
 
 - [x] [Firma estable por Mac](SIGNING.md) y continuidad de Accesibilidad comprobada con dos compilaciones distintas.
 - [ ] Automatizar compilación y pruebas en macOS al configurar un repositorio remoto.
-- [ ] Añadir pruebas de integración con ventanas de prueba y capturas reproducibles de las seis secciones.
+- [ ] Añadir pruebas de integración con ventanas de prueba y capturas reproducibles de las siete secciones.
 - [ ] Definir licencia y revisar atribuciones antes de distribuir una versión pública.
 
 ## Funciones por evaluar

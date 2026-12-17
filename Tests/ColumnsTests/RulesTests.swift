@@ -111,3 +111,51 @@ private func standard(_ app: String = "test") -> WindowFacts {
     other.title = "Bitwarden"
     #expect(WindowRules.classify(other).mode == .tiled)
 }
+
+@Test func customRulesSeparateWindowsWithinAnApp() {
+    let app = WindowRule(bundle: "Test", mode: .tiling, width: 65)
+    let panel = WindowRule(bundle: "test", scope: .dialog, mode: .tiling)
+    let short = WindowRule(bundle: "test", scope: .title, text: "Cuenta", mode: .tiling)
+    let long = WindowRule(bundle: "test", scope: .title, text: "Mi cuenta")
+    var w = standard()
+    #expect(WindowRules.classify(w, rules: [app]).initialWidth == 65)
+    w.subrole = "AXDialog"
+    #expect(WindowRules.classify(w, rules: [app]).mode == .floating)
+    #expect(WindowRules.classify(w, rules: [panel]).mode == .tiled)
+    w.title = "MI CUENTA personal"
+    for rules in [[short, long, panel], [long, panel, short]] {
+        #expect(WindowRules.classify(w, rules: rules).mode == .floating)
+    }
+    w.modal = true
+    #expect(WindowRules.classify(w, rules: [panel]).mode == .floating)
+    w.modal = false
+    w.resizable = false
+    #expect(WindowRules.classify(w, rules: [panel]).mode == .floating)
+    w.child = true
+    #expect(WindowRules.classify(w, rules: [panel]).mode == .ignored)
+}
+
+@Test func standardRulesPreservePasskeysAndSystemExclusions() {
+    var w = standard(WindowRules.ardia)
+    w.size = CGSize(width: 480, height: 570)
+    let rule = WindowRule(bundle: w.bundle, mode: .tiling)
+    #expect(WindowRules.classify(w, rules: [rule]).mode == .floating)
+    w.size = CGSize(width: 900, height: 700)
+    #expect(WindowRules.classify(w, rules: [rule]).mode == .tiled)
+    w.fullscreen = true
+    #expect(WindowRules.classify(w, rules: [rule]).mode == .ignored)
+    let utility = standard("com.apple.calculator")
+    #expect(WindowRules.classify(utility, rules: [rule]).mode == .floating)
+    #expect(WindowRules.classify(utility, rules: [WindowRule(bundle: utility.bundle, mode: .tiling)]).mode == .tiled)
+}
+
+@Test func ruleConfigurationMigration() throws {
+    var config = try JSONDecoder().decode(WorkspaceConfig.self, from: Data(
+        #"{"modes":{"space":"tiling"},"gaps":{"top":8,"bottom":8,"left":8,"right":8,"inner":8}}"#.utf8))
+    #expect(config.rules == nil)
+    config.rules = [WindowRule(bundle: "test", scope: .title, text: "Editor", mode: .tiling, width: 40)]
+    let data = try JSONEncoder().encode(config)
+    #expect(try JSONDecoder().decode(WorkspaceConfig.self, from: data) == config)
+    #expect(!WindowRule(bundle: "test", scope: .title, text: " ").valid)
+    #expect(!WindowRule(bundle: "test", mode: .tiling, width: 101).valid)
+}

@@ -1,4 +1,4 @@
-# NativeColumns 0.34
+# NativeColumns 0.37
 
 Gestor experimental para macOS con un monitor y escritorios de Mission Control. El icono de la barra de menús muestra la distribución y el número del escritorio actual. Haz clic para abrir el centro de control o usa ⌃⌥, para abrir Configuración.
 
@@ -66,7 +66,7 @@ Arrastra un control para ver el cambio en la miniatura. Al soltarlo se guarda y 
 
 ## Agentes
 
-La skill [nativecolumns](Skills/nativecolumns/SKILL.md) documenta los comandos. El ejecutable devuelve JSON y notifica los cambios a la app. Los ajustes se guardan en `~/Library/Application Support/NativeColumns/configuration.json`.
+La skill [nativecolumns](Skills/nativecolumns/SKILL.md) documenta los comandos de inspección, reglas y captura. Consulta `--help` para ver la sintaxis completa. El ejecutable devuelve JSON y notifica los cambios a la app. Los ajustes se guardan en `~/Library/Application Support/NativeColumns/configuration.json`.
 
 ```sh
 ncwm="$HOME/Applications/NativeColumns.app/Contents/MacOS/NativeColumns"
@@ -75,6 +75,26 @@ ncwm="$HOME/Applications/NativeColumns.app/Contents/MacOS/NativeColumns"
 "$ncwm" --config mode current tiling
 "$ncwm" --config mode 2 floating
 ```
+
+Para investigar por qué una ventana flota, consulta la ventana enfocada o usa su ID numérico. Para modificar una regla usa el UUID que devuelve `rules list`. Los comandos de escritura devuelven las reglas guardadas y notifican al panel. Las consultas de ventanas requieren Accesibilidad y un escritorio normal. Los títulos completos solo se incluyen con `--titles`.
+
+```sh
+"$ncwm" apps list
+"$ncwm" layout show
+"$ncwm" windows list
+"$ncwm" layout show --space 1
+"$ncwm" windows list --space 1
+"$ncwm" windows explain
+"$ncwm" rules list
+"$ncwm" rules add --app Ghostty --mode tiling --width 35
+"$ncwm" windows watch --app Ardia --next --timeout 60
+```
+
+`layout show` y `windows list` admiten `--space N` según el orden de Mission Control. Sin argumento o con `--space current` consultan el escritorio activo. El JSON distingue el número (`spaceNumber`) del identificador interno (`space`). Los filtros de aplicación y `--titles` también funcionan al listar otro escritorio.
+
+En el escritorio activo, `layout show` consulta la app abierta (`source=live`). Para otro escritorio cruza la última distribución guardada con las ventanas que siguen presentes en WindowServer (`source=snapshot`). Solo informa del último foco guardado si esa ventana sigue presente. Si no hay distribución aplicable, devuelve el modo configurado (`source=configuration`). El inventario puede incluir ventanas fuera de las columnas, incluso minimizadas. Si faltan datos de Accesibilidad, la clasificación puede aparecer como pendiente o proceder de la distribución guardada.
+
+Los marcos se expresan en puntos y se identifican por ID de ventana. `windows watch` observa aperturas en el escritorio actual por muestreo cada 150 ms. Sin `--next`, imprime una línea JSON por ventana nueva durante el plazo. Puede omitir ventanas muy breves, compartidas entre escritorios o que no exponen datos de Accesibilidad. Al cambiar de escritorio termina la captura. Si la app aún no está abierta, usa `--bundle` con su identificador.
 
 ## Uso
 
@@ -164,6 +184,12 @@ En **Apariencia → Ventana en foco**, el radio automático sigue las cuatro esq
 La detección usa consultas privadas opcionales de SkyLight. Si fallan, se usa un radio de 16 pt en macOS 26 y posteriores o 9 pt en versiones anteriores. Las aplicaciones que dibujan su propio marco pueden mostrar una forma distinta a la comunicada por el sistema.
 
 ## Reglas de ventanas
+
+Enfoca una ventana y abre **Configuración → Reglas → Crear regla**. El editor conserva la aplicación elegida aunque cambies de ventana. Elige ventanas normales, diálogos y paneles, un fragmento del título o, en Ardia, las solicitudes de passkey de Bitwarden. Puedes editar o eliminar la regla en la lista. Los cambios se guardan en `configuration.json` y se aplican al escritorio activo. Los demás se actualizan al visitarlos.
+
+Por ejemplo, para que una app abra sus ventanas en columnas al 60 % y deje flotante su ventana de preferencias, crea una regla de **Ventanas normales** con **Columnas** y ancho inicial del 60 %. Añade otra de **El título contiene…** con el texto «Preferencias» y modo **Flotante**. Solo se guarda el fragmento que escribes. La comparación ignora mayúsculas. Si coinciden varios fragmentos, gana el más largo y, en caso de empate, el primero de la lista.
+
+El modo flotante del escritorio suspende las reglas. En tiling, una separación manual tiene prioridad sobre la regla de título, seguida por la de tipo de ventana y los valores predeterminados. Las ventanas modales, fijas o demasiado grandes para el área útil no se fuerzan a entrar en columnas. El ancho opcional del 5 al 95 % se aplica a columnas nuevas. Se conservan los anchos ajustados o restaurados y una columna única ocupa el área disponible.
 
 El panel indica la clasificación de la ventana enfocada y el motivo. «Columnas» indica que la ventana es compatible. Solo se organiza al activar el escritorio. Las ventanas flotantes conservan su marco y quedan sin borde. Las ignoradas quedan fuera del diseño y del borde. En un escritorio activo se reintenta la detección de ventanas pendientes hasta tres veces.
 

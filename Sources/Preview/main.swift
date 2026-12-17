@@ -19,13 +19,22 @@ else { print("SkyLight unavailable"); exit(1) }
 let cid = unsafeBitCast(connection, to: Connection.self)()
 let readDisplays = unsafeBitCast(screens, to: Screens.self)
 let lookup = unsafeBitCast(membership, to: Membership.self)
+let agentArguments = Array(CommandLine.arguments.dropFirst())
+if let group = agentArguments.first,
+   !["--config", "--watch", "--manage", "--check-hotkeys"].contains(group),
+   !group.hasPrefix("-psn_"), !group.hasPrefix("-NS") {
+    AgentCLI.run(agentArguments)
+}
 if CommandLine.arguments.dropFirst().first == "--config" { Configuration.cli(Array(CommandLine.arguments.dropFirst(2))) }
 var strips: [UInt64: Strip] = [:]
 
 @MainActor enum Inspector { static func preview() {
     guard let desktop = Desktop.current() else { print("Se requiere un monitor y un escritorio normal."); return }
     let space = desktop.id
-    let gaps = (try? Configuration.load().gaps) ?? Gaps()
+    let config = (try? Configuration.load()) ?? WorkspaceConfig()
+    let gaps = config.gaps
+    Window.rules = config.rules ?? []
+    var widths: [UInt32: Int] = [:]
     Window.gaps = gaps
     var names: [UInt32: String] = [:]
     var sizes: [UInt32: CGSize] = [:]
@@ -34,6 +43,7 @@ var strips: [UInt64: Strip] = [:]
         for window in Window.scan(desktop) {
             names[window.id] = window.app.localizedName
             sizes[window.id] = window.minimum
+            widths[window.id] = window.initialWidth
             ids.append(window.id)
         }
     } else {
@@ -56,7 +66,7 @@ var strips: [UInt64: Strip] = [:]
             ids.append(id)
         }
     }
-    strips[space, default: Strip()].update(windows: ids, focused: ids.first)
+    strips[space, default: Strip()].update(windows: ids, focused: ids.first, initialWidths: widths)
     print("Space \(space) · solo lectura · \(ids.count) ventanas")
     guard var strip = strips[space], let first = ids.first else { return }
     let frames = strip.scroll(in: gaps.container(desktop.area), minimums: sizes, focus: first, gap: gaps.spacing)

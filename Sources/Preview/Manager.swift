@@ -40,10 +40,11 @@ final class Manager: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) { animation.cancel(); flushLayouts() }
 
-    private func write(_ change: (inout WorkspaceConfig) -> Void) -> Bool {
+    private func write(_ change: (inout WorkspaceConfig) throws -> Void) -> Bool {
         do {
             monitor.preferences.config = try Configuration.edit(change)
             Window.gaps = settings.gaps
+            Window.rules = settings.rules ?? []
             return true
         } catch { NSSound.beep(); return false }
     }
@@ -59,8 +60,9 @@ final class Manager: NSObject, NSApplicationDelegate {
         let old = settings
         monitor.preferences.config = next
         Window.gaps = next.gaps
+        Window.rules = next.rules ?? []
         let current = SpaceInfo.list().first { $0.current }
-        if old.gaps != next.gaps || current.map({ old.modes[$0.key] != next.modes[$0.key] }) == true {
+        if old.rules != next.rules || old.gaps != next.gaps || current.map({ old.modes[$0.key] != next.modes[$0.key] }) == true {
             syncNavigation()
         }
     }
@@ -137,7 +139,30 @@ final class Manager: NSObject, NSApplicationDelegate {
         do { monitor.preferences.config = try Configuration.load() }
         catch { stop("No se pudo leer configuration.json."); return }
         Window.gaps = settings.gaps
+        Window.rules = settings.rules ?? []
+        Window.originalSize = { [weak self] id, app in
+            self?.journal.entries.first {
+                $0.id == id && $0.pid == app.processIdentifier && $0.launch == app.launchDate
+            }?.frame.size
+        }
+        monitor.preferences.saveRules = { [weak self] previous, rules in
+            guard let self else { return false }
+            guard self.write({ config in
+                guard (config.rules ?? []) == previous else { throw CocoaError(.fileWriteFileExists) }
+                config.rules = rules
+            }) else {
+                self.reloadConfig()
+                return false
+            }
+            self.animation.cancel()
+            self.syncNavigation()
+            return true
+        }
         EnhancedUI.shared.recover()
+        LayoutPort.start { [weak self] in
+            guard let self, let id = Desktop.currentID() else { return nil }
+            return LayoutState(space: id, strip: self.layouts[id], frames: self.diagramFrames[id] ?? [:])
+        }
         monitor.start()
         syncNavigation()
     }
@@ -489,8 +514,12 @@ final class Manager: NSObject, NSApplicationDelegate {
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(milliseconds), execute: work)
     }
 
-    private func observe(_ windows: [Window]) {
+    private func observe(_ windows: [Window], floating: [Window] = []) {
         managedOwners = Set(windows.map { $0.record.pid })
+        let watched = floating.filter { window in
+            Window.rules.contains { $0.scope == .title && $0.bundle == window.app.bundleIdentifier?.lowercased() }
+        }
+        managedOwners.formUnion(watched.map { $0.record.pid })
         observe(owners: managedOwners)
     }
 
@@ -513,6 +542,8 @@ final class Manager: NSObject, NSApplicationDelegate {
                         let opening = AXUIElementGetPid(element, &owner) == .success
                             && !manager.managedOwners.contains(owner)
                         manager.focusChanged(after: opening ? 0 : 24)
+                    case kAXTitleChangedNotification:
+                        if Window.rules.contains(where: { $0.scope == .title }) { manager.schedule() }
                     case kAXWindowCreatedNotification:
                         manager.cache = nil
                         manager.enqueue(after: 0)
@@ -523,7 +554,7 @@ final class Manager: NSObject, NSApplicationDelegate {
             let root = AXUIElementCreateApplication(pid)
             for name in [kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification, kAXWindowCreatedNotification,
                          kAXUIElementDestroyedNotification, kAXWindowMiniaturizedNotification,
-                         kAXWindowDeminiaturizedNotification] {
+                         kAXWindowDeminiaturizedNotification, kAXTitleChangedNotification] {
                 AXObserverAddNotification(observer, root, name as CFString, Unmanaged.passUnretained(self).toOpaque())
             }
             CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .defaultMode)
@@ -603,17 +634,30 @@ final class Manager: NSObject, NSApplicationDelegate {
         if command == .restore { timer?.cancel(); restore(desktop, Window.scan(desktop, restoring: journal)); return }
         var pending = false
         let cached = eventTime == nil ? nil : cache?.refreshed(on: desktop)
+        var floating: [Window] = []
         var windows: [Window]
         if let cached {
             windows = cached
             Performance.shared.hits += 1
         } else {
             cache = nil
-            windows = Window.scan(desktop, fading: fading) { pending = true }
+            windows = Window.scan(desktop, fading: fading, onFloating: { floating.append($0) },
+                                  pending: { pending = true })
             if eventTime != nil { Performance.shared.scans += 1 }
         }
         // The Space may have changed while waiting for AX responses.
         guard cached != nil || Desktop.currentID() == desktop.id else { return }
+        var released = false
+        for w in floating {
+            guard let original = journal.original(for: w.record),
+                  attribute(w.ax, kAXModalAttribute) as? Bool != true,
+                  attribute(w.ax, kAXRoleAttribute) as? String == kAXWindowRole else { continue }
+            if w.place(original, on: desktop) {
+                journal.forget(w.record)
+                released = true
+            }
+        }
+        if released { _ = save() }
         if command == .toggleFloating {
             guard let focused = Window.focusedID(), let w = windows.first(where: { $0.id == focused }),
                   let layout = layouts[desktop.id], Desktop.current()?.id == desktop.id else { return }
@@ -648,6 +692,7 @@ final class Manager: NSObject, NSApplicationDelegate {
                 LayoutSnapshot($0, members: journal.entries.filter { $0.space == space })
             } ?? journal.snapshots?[space]
             let exceptions = Set((journal.exceptions ?? []).filter { $0.space == space }.map(\.id))
+                .union(floating.map(\.id))
             scanRetry?.cancel()
             let waiting = scan.shouldWait(space: space, reference: reference, live: windows.map(\.record),
                                           excluding: exceptions, now: ProcessInfo.processInfo.systemUptime,
@@ -677,10 +722,12 @@ final class Manager: NSObject, NSApplicationDelegate {
                 }
             }
         }
-        if command == .tile && windows.isEmpty && (!pending || retry >= 3) {
+        if (command == .tile || released) && windows.isEmpty && (!pending || retry >= 3) {
             monitor.tabs.clear()
             layouts[desktop.id] = Strip()
-            observe([])
+            diagramFrames[desktop.id] = nil
+            lastIDs = []
+            observe([], floating: floating)
             navigation(false)
         }
         if command != nil || !pending { retries = retry }
@@ -719,7 +766,10 @@ final class Manager: NSObject, NSApplicationDelegate {
             if lastSpace == desktop.id && ids == lastIDs && lastIDs.first == front { return }
         }
         let returning = layouts[desktop.id] == nil
-        var recalled = returning ? journal.snapshots?[desktop.id]?.recall(windows.map(\.record)) : nil
+        let widths = cached != nil ? [:] : Dictionary(uniqueKeysWithValues: windows.compactMap { window in
+            window.initialWidth.map { (window.id, $0) }
+        })
+        var recalled = returning ? journal.snapshots?[desktop.id]?.recall(windows.map(\.record), initialWidths: widths) : nil
         if returning && journal.snapshots?[desktop.id] == nil && !journal.entries.isEmpty {
             let sizes = Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0.minimum) })
             recalled = journal.resume(windows.map(\.record), in: desktop.area, minimums: sizes)
@@ -736,9 +786,9 @@ final class Manager: NSObject, NSApplicationDelegate {
                let arrival = windows.first(where: { $0.id == focus }),
                journal.original(for: arrival.record) == nil {
                 if !strip.order.contains(focus) { opening = focus }
-                strip.insertOpening(focus)
+                strip.insertOpening(focus, initialWidth: widths[focus])
             }
-            strip.update(windows: initial, focused: focus)
+            strip.update(windows: initial, focused: focus, initialWidths: widths)
         }
         let gaps = settings.gaps
         let area = gaps.container(desktop.area)
@@ -786,7 +836,7 @@ final class Manager: NSObject, NSApplicationDelegate {
         if eligible || recalled?.current == selected.id { spaceFocus.remember(selected.record) }
         lastSpace = desktop.id
         lastIDs = [focus] + ids.filter { $0 != focus }
-        observe(windows)
+        if cached == nil { observe(windows, floating: floating) }
         watchFocus(ids.count > 1 ? selected : nil)
         let travel = oldOffset - strip.offset
         let animate = command != .tile && (reflow || travel != 0 || animation.isRunning)

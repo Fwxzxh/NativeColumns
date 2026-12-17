@@ -36,6 +36,8 @@ public struct Gaps: Codable, Equatable, Sendable {
 public struct WorkspaceConfig: Codable, Equatable, Sendable {
     public var modes: [String:LayoutMode] = [:]
     public var gaps = Gaps()
+    // Older configurations omit this key.
+    public var rules: [WindowRule]?
     public init() {}
 }
 
@@ -48,8 +50,14 @@ public struct LayoutSnapshot: Codable {
         self.members = members.filter { layout.order.contains($0.id) }
     }
 
-    func survivingLayout(_ live: [SavedWindow]) -> Strip? {
-        let survivors = live.filter { w in members.contains { $0.matches(w) } }.map(\.id)
+    public var lastFocused: UInt32? { strip.current }
+
+    public func contains(_ record: SavedWindow) -> Bool {
+        members.contains { $0.matches(record) }
+    }
+
+    public func survivingLayout(_ live: [SavedWindow]) -> Strip? {
+        let survivors = live.filter(contains).map(\.id)
         guard !survivors.isEmpty else { return nil }
         var result = strip
         // Drop stale identities before admitting newly opened windows, even for reused IDs.
@@ -58,10 +66,10 @@ public struct LayoutSnapshot: Codable {
         return result
     }
 
-    public func recall(_ live: [SavedWindow]) -> Strip? {
+    public func recall(_ live: [SavedWindow], initialWidths: [UInt32: Int] = [:]) -> Strip? {
         guard var result = survivingLayout(live) else { return nil }
         let focus = result.current
-        result.update(windows: live.map(\.id), focused: focus)
+        result.update(windows: live.map(\.id), focused: focus, initialWidths: initialWidths)
         return result
     }
 }

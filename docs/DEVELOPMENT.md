@@ -18,7 +18,7 @@ El paquete requiere Swift 6.2 o posterior, macOS 14 o posterior y las herramient
 
 ## Estado local
 
-En `~/Library/Application Support/NativeColumns/`, `configuration.json` contiene los modos y los márgenes. El comando `--config` usa bloqueo de archivo, escritura atómica y notificación a la app. Las preferencias visuales usan UserDefaults.
+En `~/Library/Application Support/NativeColumns/`, `configuration.json` contiene los modos, los márgenes y las reglas opcionales por aplicación. El comando `--config` usa bloqueo de archivo, escritura atómica y notificación a la app. Las preferencias visuales usan UserDefaults.
 
 En `frames.json`, Journal separa los marcos originales, las instantáneas de escritorios, las excepciones y las referencias individuales. El motor valida la identidad antes de reutilizar una referencia. Al reincorporar una ventana, [Floating.swift](../Sources/Columns/Floating.swift) inserta la fila o columna ausente en el diseño actual. El motor recalcula los marcos con los márgenes y mínimos vigentes. Los campos opcionales permiten leer respaldos anteriores.
 
@@ -34,6 +34,14 @@ Los datos de sesión, binarios, perfiles locales en bruto y registros quedan fue
 6. Alternar el foco rápidamente, probar Reducir movimiento y comprobar que el borde se oculta al flotar o quedarse una sola ventana.
 7. Verificar el panel con y sin permiso, con apariencia clara y oscura. Comprobar los márgenes con `--config show` y devolver los valores previos.
 
+
+## Comprobaciones de la CLI
+
+Tras `swift test`, ejecuta `python3 Scripts/test-agent.py`. La prueba usa una carpeta temporal con `CFFIXED_USER_HOME` y verifica el aislamiento antes de escribir reglas. Acepta la ruta del ejecutable firmado como argumento opcional. Comprueba en macOS `layout show` con la app abierta, una columna con pestañas y una de ancho completo. Para probar la captura, inicia `windows watch --bundle ID --timeout 10` y abre dos ventanas de esa aplicación. Repite con `--next` y verifica que solo se devuelve la primera.
+
+## Prueba de reglas
+
+En un escritorio en tiling, crea una regla para ventanas normales de una app de prueba con ancho inicial del 60 %. Abre otra ventana, ajusta su ancho y comprueba que se conserva al cambiar de foco. Crea una regla flotante por fragmento de título y verifica que solo salga de las columnas la ventana correspondiente. Cambia el título y prueba también un diálogo modal. Separa una ventana manualmente, edita la regla general y comprueba el motivo en Reglas. Repite tras reiniciar y elimina las reglas de prueba.
 
 ## Prueba de integración de escritorios
 

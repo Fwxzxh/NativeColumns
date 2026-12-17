@@ -7,7 +7,11 @@ public enum WindowMode: String, Sendable {
 public struct Decision: Equatable, Sendable {
     public let mode: WindowMode
     public let reason: String
-    public init(_ mode: WindowMode, _ reason: String) {
+    public let initialWidth: Int?
+    public let ruleID: UUID?
+    public init(_ mode: WindowMode, _ reason: String, initialWidth: Int? = nil, ruleID: UUID? = nil) {
+        self.ruleID = ruleID
+        self.initialWidth = initialWidth
         self.mode = mode
         self.reason = reason
     }
@@ -27,6 +31,48 @@ public struct WindowFacts {
     public var movable: Bool?
     public var resizable: Bool?
     public init(_ bundle: String) { self.bundle = bundle.lowercased() }
+}
+
+public struct WindowRule: Identifiable, Codable, Equatable, Sendable {
+    public enum Scope: String, Codable, Sendable {
+        case standard, dialog, passkey, title
+    }
+
+    public let id: UUID
+    public let bundle: String
+    public var scope: Scope
+    public var text: String
+    public var mode: LayoutMode
+    public var width: Int?
+
+    public init(bundle: String, scope: Scope = .standard, text: String = "",
+                mode: LayoutMode = .floating, width: Int? = nil) {
+        id = UUID()
+        self.bundle = bundle.lowercased()
+        self.scope = scope
+        self.text = text
+        self.mode = mode
+        self.width = width
+    }
+
+    public var label: String {
+        switch scope {
+        case .standard: "Ventanas normales"
+        case .dialog: "Diálogos y paneles"
+        case .passkey: "Passkey de Bitwarden"
+        case .title: "Título con «\(text)»"
+        }
+    }
+
+    public var valid: Bool {
+        !bundle.isEmpty && (scope != .passkey || bundle == WindowRules.ardia)
+            && (scope == .title ? !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty : text.isEmpty)
+            && (width.map { mode == .tiling && (5...95).contains($0) } ?? true)
+    }
+
+    public func sameTarget(as other: Self) -> Bool {
+        bundle == other.bundle && scope == other.scope && text.lowercased() == other.text.lowercased()
+    }
 }
 
 public enum WindowRules {
@@ -55,12 +101,20 @@ public enum WindowRules {
          "com.microsoft.edgemac", "company.thebrowser.dia", "app.zen-browser.zen"].contains(bundle.lowercased())
     }
 
-    public static func classify(_ w: WindowFacts) -> Decision {
+    public static func scope(for w: WindowFacts) -> WindowRule.Scope {
+        if passkeyPrompt(w) { return .passkey }
+        if w.modal || w.role == "AXSheet" || w.subrole == "AXDialog" || w.subrole == "AXFloatingWindow" {
+            return .dialog
+        }
+        return .standard
+    }
+
+    public static func classify(_ w: WindowFacts, rules: [WindowRule] = []) -> Decision {
         if system.contains(w.bundle) || w.bundle.hasPrefix("com.apple.inputmethod.") {
             return Decision(.ignored, "Interfaz de macOS")
         }
         if w.fullscreen || w.minimized || w.subrole == "AXFullScreenWindow" {
-            return Decision(.ignored, "Pantalla completa o minimizada")
+            return Decision(.ignored, w.minimized ? "Ventana minimizada" : "Pantalla completa")
         }
         if w.layer != 0 || w.child || w.role == "AXHelpTag" {
             return Decision(.ignored, "Superposición o ventana secundaria")
@@ -70,13 +124,30 @@ public enum WindowRules {
             title.replacingOccurrences(of: "-", with: " ")) {
             return Decision(.ignored, "Vídeo flotante")
         }
-        if utilities.contains(w.bundle) { return Decision(.floating, "Utilidad de macOS") }
-        if w.modal || w.role == "AXSheet" || w.subrole == "AXDialog" || w.subrole == "AXFloatingWindow" {
-            return Decision(.floating, "Diálogo o panel")
+        let scope = Self.scope(for: w)
+        let dialog = scope == .dialog || w.modal || w.role == "AXSheet" || w.subrole == "AXDialog" || w.subrole == "AXFloatingWindow"
+        let standard = w.role == "AXWindow" && w.subrole == "AXStandardWindow"
+        let passkey = scope == .passkey
+        let candidates = rules.filter { $0.bundle == w.bundle && $0.valid }
+        let title = w.title?.lowercased() ?? ""
+        let match = candidates.filter { $0.scope == .title && title.contains($0.text.lowercased()) }
+            .max { $0.text.count < $1.text.count } ?? candidates.first { $0.scope == scope }
+        if let match, standard || dialog {
+            let reason = "Regla · " + match.label
+            if match.mode == .floating { return Decision(.floating, reason, ruleID: match.id) }
+            if w.role == "AXWindow", !w.modal, w.movable == true, w.resizable == true {
+                return Decision(.tiled, reason, initialWidth: match.width, ruleID: match.id)
+            }
+            if w.modal || w.role == "AXSheet" || w.movable == false || w.resizable == false {
+                return Decision(.floating, "Modal o fija · no admite columnas")
+            }
+            return Decision(.deferred, "Comprobando compatibilidad")
         }
+        if utilities.contains(w.bundle) { return Decision(.floating, "Utilidad de macOS") }
+        if dialog { return Decision(.floating, "Diálogo o panel") }
         guard let role = w.role, let subrole = w.subrole else { return Decision(.deferred, "Faltan datos de la ventana") }
         guard role == "AXWindow", subrole == "AXStandardWindow" else { return Decision(.ignored, "Elemento auxiliar") }
-        if passkeyPrompt(w) { return Decision(.floating, "Solicitud de passkey de Bitwarden") }
+        if passkey { return Decision(.floating, "Solicitud de passkey de Bitwarden") }
         guard let move = w.movable, let resize = w.resizable else { return Decision(.deferred, "Comprobando tamaño y posición") }
         guard move && resize else { return Decision(.floating, "Posición o tamaño fijo") }
         return Decision(.tiled, "Ventana estándar")

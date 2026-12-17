@@ -33,6 +33,8 @@ final class Preferences: ObservableObject {
         redraw?()
     }
 
+    @Published var ruleBundle = ""
+    var saveRules: (([WindowRule], [WindowRule]) -> Bool)?
     @Published var diagnosis = "Sin ventana compatible"
     @Published var name = ""
     @Published var title = ""

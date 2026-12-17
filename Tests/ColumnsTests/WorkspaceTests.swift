@@ -213,3 +213,32 @@ private func member(_ id: UInt32, launch: Double = 1) -> SavedWindow {
         #expect(focus.preferred(in: space, live: live) == selected)
     }
 }
+
+@Test func initialWidthsRespectManualChangesAndRecalledColumns() throws {
+    var strip = Strip()
+    strip.update(windows: [1,2], focused: 1, initialWidths: [1:60])
+    _ = strip.navigate(.grow, from: 1)
+    strip.insertOpening(3, initialWidth: 30)
+    strip.update(windows: [1,2,3], focused: 3, initialWidths: [1:60])
+    let snapshot = LayoutSnapshot(strip, members: strip.order.map { member($0) })
+    var restored = try #require(snapshot.recall([1,2,3,4].map { member($0) }, initialWidths: [1:60,4:45]))
+    let frames = restored.allFrames(in: CGRect(x: 0, y: 0, width: 1000, height: 800),
+        minimums: [1:.zero,2:.zero,3:.zero,4:.zero], focus: 1, gap: 0)
+    #expect(frames[1]?.width == 650)
+    #expect(frames[3]?.width == 300)
+    #expect(frames[4]?.width == 450)
+}
+
+@Test func inactiveInspectionExcludesUnmanagedAndReusedWindows() throws {
+    var strip = Strip()
+    strip.update(windows: [1, 2, 3], focused: 2)
+    let snapshot = LayoutSnapshot(strip, members: [member(1), member(2), member(3)])
+    let reused = member(2, launch: 9)
+    let live = [member(3), member(4), reused, member(1)]
+    let inspected = try #require(snapshot.survivingLayout(live))
+    #expect(inspected.order == [1, 3])
+    #expect(snapshot.lastFocused == 2)
+    #expect(!snapshot.contains(reused))
+    #expect(!snapshot.contains(member(4)))
+    #expect(snapshot.survivingLayout([reused]) == nil)
+}

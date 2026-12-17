@@ -1,5 +1,20 @@
 # Historial de NativeColumns
 
+## 0.37 · 2026-12-17
+
+- `layout show --space N` y `windows list --space N` consultan otro escritorio sin activarlo. La salida indica el número de Mission Control, la procedencia de la distribución y el último foco guardado si sigue disponible.
+
+## 0.36 · 2026-12-17
+
+- La CLI y la skill permiten identificar apps, consultar la distribución en vivo y diagnosticar la ventana enfocada o una ventana por ID.
+- Alta, edición y eliminación de reglas por UUID con validación y recarga del panel. Las reglas pueden partir de la ventana enfocada.
+- Captura de aperturas con filtro por aplicación, límite de tiempo y títulos opcionales.
+
+## 0.35 · 2026-12-17
+
+- Nueva sección Reglas para crear, editar y eliminar reglas desde la ventana enfocada. Permite elegir flotante o columnas y un ancho inicial opcional.
+- Las reglas distinguen ventanas normales, diálogos, solicitudes de Bitwarden en Ardia y fragmentos de título. El panel indica qué criterio se aplicó.
+
 ## 0.34 · 2026-12-17
 
 - El foco puede volver durante la animación de cierre cuando Accesibilidad confirma que la app ya no tiene ventanas ni foco. Se vuelve a comprobar el escritorio, el destino y la interacción antes de activarlo.

@@ -4,6 +4,7 @@ import SwiftUI
 enum SectionName: String, CaseIterable {
     case overview = "General"
     case spaces = "Escritorios"
+    case rules = "Reglas"
     case gaps = "Márgenes"
     case style = "Apariencia"
     case keys = "Atajos"
@@ -12,6 +13,7 @@ enum SectionName: String, CaseIterable {
         switch self {
         case .overview: "house"
         case .spaces: "rectangle.3.group"
+        case .rules: "list.bullet.rectangle"
         case .gaps: "rectangle.inset.filled"
         case .style: "paintpalette"
         case .keys: "keyboard"
@@ -34,7 +36,7 @@ struct SettingsView: View {
                     AppDragIcon { model.verifyAccess() }.frame(width: 34, height: 34)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("NativeColumns").font(.headline)
-                        Text("0.34").font(.caption).foregroundStyle(.secondary)
+                        Text("0.37").font(.caption).foregroundStyle(.secondary)
                     }
                 }.padding(.bottom, 18)
                 ForEach(SectionName.allCases, id: \.self) { page in
@@ -88,6 +90,7 @@ struct SettingsView: View {
                             switch section {
                             case .overview: overview
                             case .spaces: SpaceControls(model: model)
+                            case .rules: RuleControls(model: model)
                             case .gaps: GapControls(model: model)
                             case .style: appearance
                             case .keys: EmptyView()
@@ -302,7 +305,7 @@ struct SettingsView: View {
 
 }
 
-private struct SettingsGroup<Content: View>: View {
+struct SettingsGroup<Content: View>: View {
     let title: String
     let content: Content
     init(_ title: String, @ViewBuilder content: () -> Content) {
