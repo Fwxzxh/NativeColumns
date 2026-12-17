@@ -17,6 +17,9 @@ final class Performance {
     var skipped = 0
     var interrupted = 0
     var confirmations = 0
+    var enhancedPauses = 0
+    var enhancedRestores = 0
+    var enhancedFailures = 0
 
     func record(event: Double, received: Double) {
         dispatch.append(received - event)
@@ -56,7 +59,9 @@ final class Performance {
             "queueMs": dispatch.summary, "handlerMs": handler.summary,
             "firstPositionWriteMs": movement.summary, "finishedMs": completed.summary,
             "cacheHits": hits, "arrowScans": scans, "skippedFrames": skipped,
-            "retargets": interrupted, "focusConfirmations": confirmations
+            "retargets": interrupted, "focusConfirmations": confirmations,
+            "enhancedPauses": enhancedPauses, "enhancedRestores": enhancedRestores,
+            "enhancedFailures": enhancedFailures
         ]
         let file = URL.cachesDirectory.appendingPathComponent("NativeColumns-navigation.json")
         try? JSONSerialization.data(withJSONObject: data, options: [.sortedKeys, .prettyPrinted]).write(to: file, options: .atomic)

@@ -25,6 +25,7 @@ final class ScrollAnimation: NSObject {
         Performance.shared.abort()
         link?.invalidate()
         link = nil
+        EnhancedUI.shared.update()
         slides.removeAll()
         startTime = nil
         desktop = nil
@@ -81,6 +82,7 @@ final class ScrollAnimation: NSObject {
         // The order is fixed for the transition. Traverse it backwards while braking.
         slides.sort { $0.path.target.minX < $1.path.target.minX }
         self.desktop = desktop
+        EnhancedUI.shared.update(Set(slides.map { $0.window.app }))
         if reuse { return }
         let display = screen.displayLink(target: self, selector: #selector(tick(_:)))
         link = display

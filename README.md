@@ -34,6 +34,12 @@ El centro de control usa la geometría de la distribución y los iconos de las a
 
 El botón de modo alterna el escritorio. Las acciones rápidas permiten separar o reincorporar la ventana en foco, alternar el ancho completo y equilibrar la distribución. Para cerrar el panel también puedes hacer clic fuera.
 
+### Posible retraso al mover columnas
+
+Al abrir el centro de control, un aviso identifica las apps de las columnas que tienen activa la propiedad de accesibilidad `AXEnhancedUserInterface`. macOS puede añadirles una segunda animación y separar visualmente las ventanas al desplazarlas. El aviso indica un riesgo incluso si el movimiento se ve bien.
+
+Durante el desplazamiento animado, NativeColumns intenta pausar esa propiedad una vez por aplicación y restaurarla al terminar o cancelar. Si VoiceOver está activo al iniciar el movimiento, conserva la propiedad. Otras herramientas de accesibilidad podrían notar una interrupción breve. Para evitar la intervención, elige **Instantáneo** en Desplazamiento. La propiedad no se cambia al abrir el panel.
+
 ## Separar una ventana
 
 Con el escritorio en tiling, enfoca una ventana y pulsa **⌥⇧Espacio**. Muévela y redimensiónala en modo flotante. Repite el atajo para devolverla a su columna. También puedes usar **General → Ventana en foco**. Al separarla de nuevo recupera su último marco flotante.

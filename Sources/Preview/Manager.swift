@@ -37,7 +37,7 @@ final class Manager: NSObject, NSApplicationDelegate {
         _ = save()
     }
 
-    func applicationWillTerminate(_ notification: Notification) { flushLayouts() }
+    func applicationWillTerminate(_ notification: Notification) { animation.cancel(); flushLayouts() }
 
     private func write(_ change: (inout WorkspaceConfig) -> Void) -> Bool {
         do {
@@ -118,6 +118,7 @@ final class Manager: NSObject, NSApplicationDelegate {
         monitor.permissionChanged = { [weak self] in
             self?.cache = nil
             self?.animation.cancel()
+            EnhancedUI.shared.recover()
             self?.updateSendKeys()
             self?.syncNavigation()
         }
@@ -132,6 +133,7 @@ final class Manager: NSObject, NSApplicationDelegate {
         do { monitor.preferences.config = try Configuration.load() }
         catch { stop("No se pudo leer configuration.json."); return }
         Window.gaps = settings.gaps
+        EnhancedUI.shared.recover()
         monitor.start()
         syncNavigation()
     }

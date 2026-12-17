@@ -90,6 +90,7 @@ struct ControlView: View {
     let diagram: Diagram?
     let windows: [MenuWindow]
     let focus: UInt32?
+    let motionWarnings: [String]
     let accent: Color
     let perform: (MenuAction) -> Void
     @State private var hover: UInt32?
@@ -121,6 +122,22 @@ struct ControlView: View {
                 .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else {
                 if let diagram, diagram.count > 0 { preview(diagram) }
+                if !motionWarnings.isEmpty {
+                    HStack(alignment: .top, spacing: 8) {
+                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                            .accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("Posible retraso al mover columnas").font(.callout.bold())
+                            Text("macOS puede añadir otra animación en \(motionWarnings.formatted(.list(type: .and))).")
+                                .font(.callout).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+                    .background(.orange.opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
+                    .accessibilityElement(children: .combine)
+                }
                 if windows.isEmpty {
                     Text("Sin ventanas compatibles").foregroundStyle(.secondary)
                 } else if !floating.isEmpty {

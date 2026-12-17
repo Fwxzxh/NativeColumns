@@ -87,7 +87,9 @@ final class FocusMonitor: NSObject {
         }
         let number = SpaceInfo.list().first(where: { $0.current })?.number
         let view = ControlView(number:number, trusted:trusted, available:desktop != nil,
-                               diagram:map, windows:items, focus:focus, accent:Color(nsColor:preferences.accent.color)) {
+                               diagram:map, windows:items, focus:focus,
+                               motionWarnings: EnhancedUI.shared.warnings(windows, diagram: map),
+                               accent:Color(nsColor:preferences.accent.color)) {
             [weak self] action in
             guard let self else { return }
             self.controls.dismiss()
