@@ -131,6 +131,7 @@ final class Manager: NSObject, NSApplicationDelegate {
             self?.cache = nil
             self?.animation.cancel()
             EnhancedUI.shared.recover()
+            PasskeyCapture.shared.refresh()
             self?.updateSendKeys()
             self?.syncNavigation()
         }
@@ -178,6 +179,7 @@ final class Manager: NSObject, NSApplicationDelegate {
             guard let self else { throw AgentError.changed }
             return try self.applyAction(action)
         }
+        PasskeyCapture.shared.start()
         monitor.start()
         syncNavigation()
     }
@@ -375,7 +377,7 @@ final class Manager: NSObject, NSApplicationDelegate {
                   NSEvent.pressedMouseButtons == 0,
                   CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDown)
                     > ProcessInfo.processInfo.systemUptime - began else { return }
-            self.activateWindow(selected)
+            self.activateWindow(selected, reason: "spaceReturn")
         }
         returnWork = work
         DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? 0.18 : 0.32), execute: work)
@@ -458,7 +460,7 @@ final class Manager: NSObject, NSApplicationDelegate {
             guard let desktop = Desktop.current(), desktop.id == closed.space,
                   desktop.contains(target.id), !target.app.isTerminated, !target.app.isHidden,
                   Window.focusReading() == reading, NSWorkspace.shared.frontmostApplication == owner else { return }
-            self.activateWindow(target)
+            self.activateWindow(target, reason: "closeRecovery")
             if Window.focusedID() == target.id {
                 self.spaceFocus.remember(target.record)
                 self.navigation(self.lastIDs.count > 1)
@@ -908,12 +910,12 @@ final class Manager: NSObject, NSApplicationDelegate {
                 guard ids.first(where: group.ids.contains) != group.selected,
                       let top = participants.first(where: { $0.id == group.selected }),
                       group.ids.allSatisfy({ frames[$0] == frames[group.selected] }) else { continue }
-                AXUIElementPerformAction(top.ax, kAXRaiseAction as CFString)
+                applyFocus(top, activate: false, reason: "restoreTabs")
             }
         }
         if command == nil && ids.first == focus { return }
         guard animation.handoff == nil else { return }
-        raise(selected, activate: command != nil && focus != actual)
+        raise(selected, activate: command != nil && focus != actual, reason: command.map { String(describing: $0) } ?? "reconcile")
     }
 
     private static func noClick(since began: TimeInterval) -> Bool {
@@ -935,35 +937,45 @@ final class Manager: NSObject, NSApplicationDelegate {
             return
         }
         spaceFocus.remember(target.record)
-        raise(target, activate: true)
+        raise(target, activate: true, reason: "handoff")
         monitor.schedule()
     }
 
-    private func raise(_ selected: Window, activate: Bool) {
+    private func raise(_ selected: Window, activate: Bool, reason: String) {
+        if activate { expectedFocus = (selected.id, ProcessInfo.processInfo.systemUptime + 0.20) }
+        applyFocus(selected, activate: activate, reason: reason)
+    }
+
+    private func applyFocus(_ selected: Window, activate: Bool, reason: String) {
+        let trace = ZOrderTrace.shared
         if activate {
-            expectedFocus = (selected.id, ProcessInfo.processInfo.systemUptime + 0.20)
-            if !selected.app.isActive { selected.app.activate() }
-            AXUIElementSetAttributeValue(selected.ax, kAXMainAttribute as CFString, kCFBooleanTrue)
-            AXUIElementSetAttributeValue(AXUIElementCreateApplication(selected.record.pid),
-                                         kAXFocusedWindowAttribute as CFString, selected.ax)
+            if !selected.app.isActive {
+                trace.perform(selected, "activate", reason) { selected.app.activate() }
+            }
+            trace.perform(selected, "AXMain", reason) {
+                AXUIElementSetAttributeValue(selected.ax, kAXMainAttribute as CFString, kCFBooleanTrue) == .success
+            }
+            trace.perform(selected, "AXFocusedWindow", reason) {
+                AXUIElementSetAttributeValue(AXUIElementCreateApplication(selected.record.pid),
+                                             kAXFocusedWindowAttribute as CFString, selected.ax) == .success
+            }
         }
-        AXUIElementPerformAction(selected.ax, kAXRaiseAction as CFString)
+        trace.perform(selected, "AXRaise", reason) {
+            AXUIElementPerformAction(selected.ax, kAXRaiseAction as CFString) == .success
+        }
     }
 
     private func focusFromMenu(_ item: SavedWindow) {
         guard !movingWindow, AXIsProcessTrusted(), let desktop = Desktop.current(), desktop.id == item.space,
               let selected = Window.scan(desktop).first(where: { $0.record.matches(item) }),
               Desktop.currentID() == desktop.id, desktop.contains(item.id) else { NSSound.beep(); return }
-        activateWindow(selected)
+        activateWindow(selected, reason: "menu")
     }
 
-    private func activateWindow(_ selected: Window) {
+    private func activateWindow(_ selected: Window, reason: String) {
         animation.handoff = nil
         expectedFocus = nil
-        if !selected.app.isActive { selected.app.activate() }
-        AXUIElementSetAttributeValue(selected.ax, kAXMainAttribute as CFString, kCFBooleanTrue)
-        AXUIElementSetAttributeValue(AXUIElementCreateApplication(selected.record.pid), kAXFocusedWindowAttribute as CFString, selected.ax)
-        AXUIElementPerformAction(selected.ax, kAXRaiseAction as CFString)
+        applyFocus(selected, activate: true, reason: reason)
         focusChanged()
         monitor.schedule()
     }
@@ -1159,7 +1171,7 @@ extension Manager {
         case let .focus(id):
             guard info.current, let (app, record) = inventory.first(where: { $0.1.id == id }),
                   let ax = Window.elements(record.pid)[id] else { throw invalid }
-            activateWindow(Window(app: app, ax: ax, record: record))
+            activateWindow(Window(app: app, ax: ax, record: record), reason: "cli")
             return ActionReply("requested")
         case let .floating(id, desired):
             guard info.current, let strip = layouts[info.id],

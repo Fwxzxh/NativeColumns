@@ -28,6 +28,8 @@ struct AgentOptions {
 
 @MainActor enum AgentCLI {
     static let help = actionHelp + navigationHelp + [
+        "zorder auto show|clear|on|off",
+        "zorder show (--app NAME|--bundle ID)", "zorder watch (--app NAME|--bundle ID) [--seconds 1..300]",
         "motion show|serial|parallel|adaptive|async",
         "telemetry show|frames|reset", "telemetry sample [--seconds 1..30]",
         "apps list", "layout show [--space current|N]", "windows list [--space current|N] [--app NAME|--bundle ID] [--titles]",
@@ -79,6 +81,10 @@ struct AgentOptions {
             }
             let command = args.prefix(2).joined(separator: " ")
             switch command {
+            case "zorder auto":
+                guard args.count == 3, let query = AutoQuery(rawValue: args[2]) else { throw AgentError.usage }
+                try emit(ActionPort.automatic(query))
+            case "zorder show", "zorder watch": try zorder(args)
             case "motion show", "motion serial", "motion parallel", "motion adaptive", "motion async":
                 guard args.count == 2, let query = ActionPort.MotionQuery(rawValue: args[1]) else {
                     throw AgentError.usage

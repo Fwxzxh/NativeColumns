@@ -68,4 +68,10 @@ with tempfile.TemporaryDirectory() as folder:
                  ("wait", "--settled", "--timeout", "0"), ("wait", "--settled", "--timeout", "31")]:
         run(*args, error="invalid_arguments")
     run("telemetry", "reset", "--extra", error="invalid_arguments")
+    for args in [("auto",), ("auto","clear","extra"), ("auto","invalid"), ("show",), ("watch", "--bundle", "test", "--seconds", "0"),
+                 ("watch", "--bundle", "test", "--seconds", "301"), ("show", "--titles"),
+                 ("watch", "--app", "A", "--bundle", "test"), ("show", "--bundle", "")]:
+        run("zorder", *args, error="invalid_arguments")
+    empty = run("zorder", "show", "--bundle", "org.example.NativeColumnsNoWindows")
+    assert empty["order"]["windows"] == [] and empty["focus"] == "inactive"
     print("Agent CLI checks passed")

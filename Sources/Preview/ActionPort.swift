@@ -50,6 +50,14 @@ struct ActionReply: Codable, Sendable {
             let reply: Data? = MainActor.assumeIsolated {
                 guard let handler = ActionPort.handler else { return nil }
                 do {
+                    if message == 5 {
+                        let query = try JSONDecoder().decode(AutoQuery.self, from: data)
+                        return try JSONEncoder().encode(PasskeyCapture.shared.handle(query))
+                    }
+                    if message == 4 {
+                        let query = try JSONDecoder().decode(TraceRequest.self, from: data)
+                        return try JSONEncoder().encode(ZOrderTrace.shared.handle(query))
+                    }
                     if message == 3, let preferences = ActionPort.preferences {
                         let mode = try JSONDecoder().decode(MotionQuery.self, from: data)
                         if let setting = WriteMode(rawValue: mode.rawValue) { preferences.writeMode = setting }
@@ -81,6 +89,22 @@ struct ActionReply: Codable, Sendable {
                 throw CocoaError(.fileWriteUnknown)
             }
         } catch { NSLog("NativeColumns: no se pudo iniciar el control local.") }
+    }
+
+    static func automatic(_ query: AutoQuery) throws -> AutoReport {
+        let data = try exchange(5, data: JSONEncoder().encode(query))
+        guard let response = try? JSONDecoder().decode(AutoReport.self, from: data) else {
+            throw AgentError("auto_unavailable", "Abre NativeColumns 0.48 o posterior.")
+        }
+        return response
+    }
+
+    static func trace(_ request: TraceRequest) throws -> TraceReply {
+        let data = try exchange(4, data: JSONEncoder().encode(request))
+        guard let response = try? JSONDecoder().decode(TraceReply.self, from: data) else {
+            throw AgentError("trace_unavailable", "Abre NativeColumns 0.47 o posterior.")
+        }
+        return response
     }
 
     enum MotionQuery: String, Codable { case show, serial, parallel, adaptive, async }

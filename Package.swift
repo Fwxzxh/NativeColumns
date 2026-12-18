@@ -7,5 +7,5 @@ let package = Package(
         .target(name: "Columns"),
         .target(name: "SpaceBridge"),
         .executableTarget(name: "Preview", dependencies: ["Columns", "SpaceBridge"]),
-        .testTarget(name: "ColumnsTests", dependencies: ["Columns"])
+        .testTarget(name: "ColumnsTests", dependencies: ["Columns", "Preview"])
     ])

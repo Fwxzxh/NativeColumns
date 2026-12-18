@@ -37,7 +37,8 @@ struct Window {
     static var gaps = Gaps()
     static var rules: [WindowRule] = []
     static var originalSize: ((UInt32, NSRunningApplication) -> CGSize?)?
-    private static let windowID = dlsym(dlopen(nil, RTLD_LAZY), "_AXUIElementGetWindow")
+    private nonisolated static let readWindowID: AXID? = dlsym(dlopen(nil, RTLD_LAZY), "_AXUIElementGetWindow")
+        .map { unsafeBitCast($0, to: AXID.self) }
     let app: NSRunningApplication
     let ax: AXUIElement
     let record: SavedWindow
@@ -102,11 +103,12 @@ struct Window {
             facts.resizable = settable(kAXSizeAttribute)
         }
         inspect?(facts)
-        let result = WindowRules.classify(facts, rules: rules)
+        var result = WindowRules.classify(facts, rules: rules)
         let minimum = AppSizeConstraints.minimum(facts.bundle)
         if result.mode == .tiled && (minimum.width > gaps.box(area).width || minimum.height > gaps.box(area).height) {
-            return Decision(.floating, "Mínimo mayor que el área útil")
+            result = Decision(.floating, "Mínimo mayor que el área útil")
         }
+        ZOrderTrace.shared.classified(id, facts: facts, decision: result)
         return result
     }
 
@@ -121,9 +123,13 @@ struct Window {
     }
 
     static func focusReading() -> FocusReading {
-        guard let app = NSWorkspace.shared.frontmostApplication,
-              let symbol = windowID else { return .unavailable }
-        let root = AXUIElementCreateApplication(app.processIdentifier)
+        guard let app = NSWorkspace.shared.frontmostApplication else { return .unavailable }
+        return focusReading(pid: app.processIdentifier)
+    }
+
+    nonisolated static func focusReading(pid: pid_t) -> FocusReading {
+        guard let number = readWindowID else { return .unavailable }
+        let root = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(root, 0.2)
         var result: CFTypeRef?
         let status = AXUIElementCopyAttributeValue(root, kAXFocusedWindowAttribute as CFString, &result)
@@ -131,7 +137,7 @@ struct Window {
         guard status == .success, let value = result,
               CFGetTypeID(value) == AXUIElementGetTypeID() else { return .unavailable }
         var id: UInt32 = 0
-        let error = unsafeBitCast(symbol, to: AXID.self)(value as! AXUIElement, &id)
+        let error = number(value as! AXUIElement, &id)
         if error == AXError.invalidUIElement.rawValue { return .missing }
         return error == 0 && id != 0 ? .window(id) : .unavailable
     }
@@ -169,8 +175,7 @@ struct Window {
     }
 
     static func elements(_ pid: pid_t) -> [UInt32: AXUIElement] {
-        guard let symbol = windowID else { return [:] }
-        let number = unsafeBitCast(symbol, to: AXID.self)
+        guard let number = readWindowID else { return [:] }
         let root = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(root, 0.25)
         var result: [UInt32: AXUIElement] = [:]
@@ -184,7 +189,7 @@ struct Window {
     static func scan(_ desktop: Desktop, restoring: Journal? = nil, fading: UInt32? = nil,
                      only ids: Set<UInt32>? = nil, inspect: ((Window, WindowFacts, Decision) -> Void)? = nil,
                      onFloating: (Window) -> Void = { _ in }, pending: () -> Void = {}) -> [Window] {
-        guard windowID != nil,
+        guard readWindowID != nil,
               let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0)
                 as? [[String: Any]] else { return [] }
         var cache: [pid_t: [UInt32: AXUIElement]] = [:]

@@ -1,4 +1,4 @@
-# NativeColumns 0.46
+# NativeColumns 0.48
 
 Gestor experimental para macOS con un monitor y escritorios de Mission Control. El icono de la barra de menús muestra la distribución y el número del escritorio actual. Haz clic para abrir el centro de control o usa ⌃⌥, para abrir Configuración.
 
@@ -276,6 +276,31 @@ Desde 0.46, cuando se desplazan varias ventanas, el progreso compartido de `asyn
 `asyncFrames` cuenta ciclos asíncronos dentro de `parallelFrames`. `deferredPositions` cuenta propuestas omitidas por proceso ocupado, incluso si se repite el mismo destino final. En modo asíncrono `workMs` mide trabajo del hilo principal. Las llamadas AX se contabilizan al recoger sus resultados, que pueden llegar en un ciclo posterior. Una interrupción entre ciclos puede dejar escrituras fuera del historial. Compara también la duración hasta `settled`, los huecos y los solapamientos.
 
 Para comparar, reinicia la telemetría antes de cada recorrido. `parallelFrames` cuenta los ciclos del modo paralelo, incluidas las omisiones. En `telemetry frames`, `parallel` identifica la estrategia del ciclo aunque solo se mueva una ventana. Las duraciones de varias apps pueden solaparse. Usa `workMs` para medir el coste conjunto.
+
+## Captura automática de passkeys en Ardia desde 0.48
+
+Con el gestor abierto, ejecuta `"$ncwm" zorder auto show` para consultar las últimas tres capturas en memoria. La detección está activa inicialmente. `zorder auto clear` cancela la captura y borra el historial. `zorder auto off` también desactiva la detección hasta que uses `zorder auto on`. Solo se guarda la preferencia. Al reiniciar se pierden los informes.
+
+- `enabled` indica la preferencia y `observing` si hay un observador de creación de ventanas de Ardia conectado. El gestor también comprueba las ventanas durante la clasificación habitual. No requiere iniciar una captura manual ni mantener una terminal abierta.
+- `trigger=classification` indica que la ventana coincidió con la regla de passkey. `trigger=size` indica una coincidencia geométrica al abrir o activar Ardia, incluso en escritorios flotantes. Ninguna de las dos señales confirma la identidad de la extensión. Un cambio de dimensiones puede impedir la detección.
+- Cada informe incluye hasta 64 eventos de NativeColumns relativos a Ardia de los tres segundos previos y hasta 15 segundos de observación desde la detección. Un panel nuevo termina la captura anterior. El orden previo a la detección no se reconstruye. `manager` contiene hasta 256 eventos, incluido el contexto anterior. `dropped` cuenta el exceso durante la captura y `errors` los sondeos fallidos. Los tiempos usan el mismo reloj monotónico. La ausencia de `end` indica que sigue en curso.
+- Se comparan los cambios de presencia, orden y foco sin guardar títulos, URL, contenido de ventanas ni pulsaciones. El foco se consulta directamente en Accesibilidad. Si no se puede identificar la app activa, se omite `active` y se indica `focus=unavailable`.
+
+## Orden de ventanas desde 0.47
+
+```sh
+ncwm="$HOME/Applications/NativeColumns.app/Contents/MacOS/NativeColumns"
+"$ncwm" zorder show --app Ardia
+"$ncwm" zorder watch --bundle com.ardia.browser --seconds 60
+```
+
+Usa `show` para una lectura puntual. Inicia `watch` antes de reproducir el problema. Acepta de 1 a 300 segundos (60 por defecto) y entrega un documento JSON al terminar. Funciona con el gestor abierto o cerrado. Con el gestor abierto debe estar en la versión 0.47 o posterior. Solo admite una captura simultánea por gestor. Si se interrumpe la CLI, la captura caduca automáticamente tras el plazo solicitado.
+
+- `observations` incluye el estado inicial y los cambios en el escritorio activo, el foco y las ventanas de la app. `order.windows` sigue el orden de WindowServer de delante hacia atrás. `appeared` y `disappeared` son cambios de presencia en pantalla, también al cambiar de escritorio. La primera muestra incluye todas las ventanas presentes.
+- `coveredBy` identifica la primera ventana de la misma app cuyo rectángulo contiene al de la ventana observada. Puede incluir zonas transparentes. `passkeySize` solo indica dimensiones compatibles con un panel de Bitwarden en Ardia. Contrasta el ID con los eventos `classify` del gestor si existen.
+- `manager.events` recoge cambios de clasificación y llamadas de NativeColumns a `activate`, `AXMain`, `AXFocusedWindow` y `AXRaise`. Incluye el motivo, la ventana y el resultado de cada solicitud. `time` y `end` se expresan en segundos del mismo reloj monotónico que las observaciones. La captura pausa 25 ms entre consultas y puede omitir cambios breves. Las lecturas de foco y orden no son atómicas.
+- Comprueba `manager.status` y los contadores `dropped`. Cada serie conserva hasta 1024 entradas. `complete` indica que se recuperó el registro, `absent` que no se detectó gestor al inicio ni al final y `lost` o `changed` que la comparación es incompleta. El registro no identifica llamadas de otros procesos. Una coincidencia temporal no prueba causalidad.
+- No se incluyen títulos, URL, contenido ni teclas. La captura usa memoria y la CLI escribe el informe en la salida estándar. Para investigar un inicio de sesión, compara el instante en que aparece el panel con el primer cambio de orden y las solicitudes del gestor anteriores a cualquier navegación manual.
 
 ## Telemetría de movimiento
 

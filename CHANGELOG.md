@@ -1,5 +1,14 @@
 # Historial de NativeColumns
 
+## 0.48 · 2026-12-18
+
+- El diagnóstico consulta el foco de Accesibilidad en cada muestra para seguir los cambios de aplicación durante capturas largas.
+- Capturas automáticas en memoria de posibles paneles de passkey de Ardia y comandos `zorder auto show|clear|on|off`.
+
+## 0.47 · 2026-12-18
+
+- `zorder show` y `zorder watch` permiten contrastar el orden de ventanas de una app con el foco y las acciones de NativeColumns sin guardar títulos ni contenido.
+
 ## 0.46 · 2026-12-17
 
 - El movimiento asíncrono limita la ventaja respecto a las posiciones confirmadas a 112 puntos lógicos. La telemetría cuenta los ciclos limitados con `leadLimitedFrames`.

@@ -89,9 +89,12 @@ public enum WindowRules {
 
     // Bitwarden 2026.11 opens FIDO2 prompts at height 570 with one of
     // three configured widths. Ardia can publish the frame before the title.
+    public static func passkeySize(_ bundle: String, _ size: CGSize) -> Bool {
+        bundle == ardia && size.height == 570 && [380, 480, 600].contains(size.width)
+    }
+
     private static func passkeyPrompt(_ w: WindowFacts) -> Bool {
-        guard w.bundle == ardia, let size = w.size,
-              size.height == 570, [380, 480, 600].contains(size.width) else { return false }
+        guard let size = w.size, passkeySize(w.bundle, size) else { return false }
         let title = (w.title ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return title.isEmpty || title == "ardia" || title.contains("bitwarden")
     }
