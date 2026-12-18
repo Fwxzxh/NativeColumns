@@ -1,5 +1,11 @@
 # Historial de NativeColumns
 
+## 0.35 · 2026-12-17
+
+- Las ventanas que se minimizan u ocultan sucesivamente recuperan su orden, ancho y pestañas al volver por separado.
+- En macOS 27, NativeColumns abre Mission Control y arrastra la miniatura de la ventana al destino. El puntero se mueve durante unos segundos. La distribución guardada se actualiza tras confirmar el traslado.
+- La CLI y la skill incorporan diagnósticos JSON para observar ventanas, medir CPU y memoria, consultar latencias y probar la restauración y el traslado de una ventana temporal.
+
 ## 0.34 · 2026-12-17
 
 - El foco puede volver durante la animación de cierre cuando Accesibilidad confirma que la app ya no tiene ventanas ni foco. Se vuelve a comprobar el escritorio, el destino y la interacción antes de activarlo.

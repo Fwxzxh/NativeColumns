@@ -94,6 +94,10 @@ final class Manager: NSObject, NSApplicationDelegate {
         guard registerKeys() else { stop("No se pudieron reservar los atajos. Comprueba si otra app los usa."); return }
         keyboard.refresh = { [weak self] in self?.refreshKeyboard(force: true) }
         keyboard.send = { [weak self] in self?.sendWindow($0) }
+        if #available(macOS 27, *) {
+            DistributedNotificationCenter.default().addObserver(self, selector: #selector(testTransfer(_:)),
+                                                                name: MissionTransfer.probe, object: nil)
+        }
         refreshKeyboard(force: true)
         watchingKeys = Timer.scheduledTimer(withTimeInterval: 4, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.refreshKeyboard(force: false) }
@@ -890,6 +894,17 @@ extension Manager {
         NSSound.beep()
     }
 
+    @objc private func testTransfer(_ notification: Notification) {
+        guard !movingWindow, !animation.isRunning, spaceSync == nil,
+              let probe = MissionTransfer.testRequest(notification) else { return }
+        movingWindow = true
+        Task { @MainActor in
+            _ = await probe.perform(testing: true)
+            movingWindow = false
+            syncNavigation()
+        }
+    }
+
     private func sendWindow(_ target: SpaceTarget) {
         guard !movingWindow else { return }
         let spaces = SpaceInfo.list()
@@ -913,29 +928,44 @@ extension Manager {
         expectedFocus = nil
         movingWindow = true
         keyboard.message = "Enviando al escritorio \(info.number)…"
+        if #available(macOS 27, *) {
+            let transfer = MissionTransfer(window: focused, owner: window.record.pid, source: desktop,
+                                           destination: info, spaces: spaces)
+            Task { @MainActor in
+                let outcome = await transfer.perform()
+                self.confirmMove(window, from: desktop, to: info, attempt: 0, route: outcome)
+            }
+            return
+        }
         guard NCRequestMove(focused, destination) else {
             movingWindow = false
+            Diagnostics.recordMove(source: desktop, destination: info, outcome: "requestRejected", checks: 0)
             moveError("macOS rechazó el traslado.")
             return
         }
         confirmMove(window, from: desktop, to: info, attempt: 0)
     }
 
-    private func confirmMove(_ window: Window, from source: Desktop, to destination: SpaceInfo, attempt: Int) {
+    private func confirmMove(_ window: Window, from source: Desktop, to destination: SpaceInfo,
+                             attempt: Int, route: String = "bridge") {
         let target = Desktop(id: destination.id, area: source.area)
         guard !window.app.isTerminated, target.contains(window.id) else {
             if attempt < 12 && !window.app.isTerminated {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
-                    self?.confirmMove(window, from: source, to: destination, attempt: attempt + 1)
+                    self?.confirmMove(window, from: source, to: destination, attempt: attempt + 1, route: route)
                 }
             } else {
                 movingWindow = false
+                Diagnostics.recordMove(source: source, destination: destination,
+                                       outcome: window.app.isTerminated ? "appExited" : "destinationUnconfirmed",
+                                       checks: window.app.isTerminated ? attempt : attempt + 1, route: route)
                 moveError("No se pudo confirmar el destino. Comprueba Mission Control.")
                 syncNavigation()
             }
             return
         }
         movingWindow = false
+        Diagnostics.recordMove(source: source, destination: destination, outcome: "confirmed", checks: attempt + 1, route: route)
         let record = window.record
         journal.depart(record, to: destination.id, tiled: settings.modes[destination.key] == .tiling)
         if var strip = layouts[source.id] {

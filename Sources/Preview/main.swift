@@ -1,6 +1,13 @@
 import AppKit
 import Columns
 
+let debugging = CommandLine.arguments.dropFirst().first == "--debug"
+let diagnostic = debugging ? DiagnosticCommand(Array(CommandLine.arguments.dropFirst(2))) : nil
+if debugging && diagnostic == nil {
+    Diagnostics.output(["error": "invalidArguments", "commands": DiagnosticCommand.usage], code: 2)
+}
+if let diagnostic, diagnostic == .help || diagnostic == .layout { Diagnostics.run(diagnostic) }
+
 // Launch via open so macOS evaluates the installed app independently of Terminal.
 if CommandLine.arguments.dropFirst().first == "--check-accessibility" {
     print(AXIsProcessTrusted() ? "authorized" : "not-authorized")
@@ -15,10 +22,15 @@ guard let lib = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/Sky
       let connection = dlsym(lib, "SLSMainConnectionID"),
       let screens = dlsym(lib, "SLSCopyManagedDisplaySpaces"),
       let membership = dlsym(lib, "SLSCopySpacesForWindows")
-else { print("SkyLight unavailable"); exit(1) }
+else {
+    if debugging { Diagnostics.fail("skyLightUnavailable") }
+    print("SkyLight unavailable")
+    exit(1)
+}
 let cid = unsafeBitCast(connection, to: Connection.self)()
 let readDisplays = unsafeBitCast(screens, to: Screens.self)
 let lookup = unsafeBitCast(membership, to: Membership.self)
+if let diagnostic { Diagnostics.run(diagnostic) }
 if CommandLine.arguments.dropFirst().first == "--config" { Configuration.cli(Array(CommandLine.arguments.dropFirst(2))) }
 var strips: [UInt64: Strip] = [:]
 

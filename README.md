@@ -1,4 +1,4 @@
-# NativeColumns 0.34
+# NativeColumns 0.35
 
 Gestor experimental para macOS con un monitor y escritorios de Mission Control. El icono de la barra de menús muestra la distribución y el número del escritorio actual. Haz clic para abrir el centro de control o usa ⌃⌥, para abrir Configuración.
 
@@ -68,6 +68,8 @@ Arrastra un control para ver el cambio en la miniatura. Al soltarlo se guarda y 
 
 La skill [nativecolumns](Skills/nativecolumns/SKILL.md) documenta los comandos. El ejecutable devuelve JSON y notifica los cambios a la app. Los ajustes se guardan en `~/Library/Application Support/NativeColumns/configuration.json`.
 
+Para investigar un problema, usa `--debug help` y `--debug status`. La [guía de diagnóstico](docs/agent-diagnostics.md) incluye pruebas de restauración y traslado, observación de ventanas y mediciones de CPU y memoria.
+
 ```sh
 ncwm="$HOME/Applications/NativeColumns.app/Contents/MacOS/NativeColumns"
 "$ncwm" --config show
@@ -115,7 +117,7 @@ Abre **Atajos** con el panel de configuración (⌃⌥,).
 - **Enviar ventana** permite pulsar un destino o activar su combinación. Los envíos a los escritorios 1–10 con ⌥⇧⌘1–0 empiezan desactivados. Los dos atajos de escritorio adyacente empiezan activos. Cada interruptor es independiente.
 - **macOS** muestra los atajos de navegación detectados en Mission Control en modo de solo lectura. El botón de actualización vuelve a comprobar las reservas. Si una combinación está ocupada, usa el botón del destino.
 
-El destino sigue el orden actual de los escritorios normales de Mission Control en el monitor. El modo del destino se aplica cuando se visita. El envío requiere Accesibilidad y una operación privada de SkyLight disponible en el sistema. Algunas versiones de macOS pueden rechazar la solicitud. Ante un error, consulta **Atajos → Enviar ventana** y comprueba la ubicación en Mission Control.
+El destino sigue el orden actual de los escritorios normales de Mission Control en el monitor. El modo del destino se aplica cuando se visita. El envío requiere Accesibilidad. En macOS 27, NativeColumns abre Mission Control, arrastra la miniatura con el puntero y espera a que macOS confirme la llegada. Deja libre el ratón y el teclado durante unos segundos. Si hay escritorios a pantalla completa o no se puede identificar el destino, la operación puede cancelarse. En versiones anteriores se conserva el envío mediante SkyLight. Ante un error, consulta **Atajos → Enviar ventana** y comprueba la ubicación en Mission Control.
 
 ## Mover una ventana
 

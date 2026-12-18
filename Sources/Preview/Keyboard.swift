@@ -40,7 +40,10 @@ struct NativeKeys: Equatable {
     @Published var conflicts = Set<Command>()
     @Published var message = ""
     @Published var enabled: Set<SpaceTarget>
-    let supported = NCMoveSupported()
+    let supported: Bool = {
+        if #available(macOS 27, *) { return MissionTransfer.available }
+        return NCMoveSupported()
+    }()
     var refresh: (() -> Void)?
     var send: ((SpaceTarget) -> Void)?
     init() {

@@ -48,6 +48,20 @@ public struct LayoutSnapshot: Codable {
         self.members = members.filter { layout.order.contains($0.id) }
     }
 
+    // Keep absent neighbors as placement anchors without changing the live strip.
+    func includingAnchors(_ ids: Set<UInt32>, from older: LayoutSnapshot) -> LayoutSnapshot {
+        let missing = ids.subtracting(strip.order)
+        let anchors = older.members.filter { missing.contains($0.id) }
+        guard !anchors.isEmpty else { return self }
+        let combined = members + anchors
+        guard let source = older.survivingLayout(combined) else { return self }
+        var layout = strip
+        for id in source.order where missing.contains(id) {
+            layout.insertMissing(id, from: source)
+        }
+        return LayoutSnapshot(layout, members: combined)
+    }
+
     func survivingLayout(_ live: [SavedWindow]) -> Strip? {
         let survivors = live.filter { w in members.contains { $0.matches(w) } }.map(\.id)
         guard !survivors.isEmpty else { return nil }

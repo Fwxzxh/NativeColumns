@@ -4,8 +4,9 @@ El [historial](../CHANGELOG.md) enumera lo entregado. La prioridad es que el cam
 
 ## Estabilidad y experiencia de uso
 
-- [ ] Verificar el retorno de foco y la colocación con distintas apps al cerrar, minimizar, ocultar y restaurar.
-- [ ] Probar cambios rápidos de Space y foco en Mission Control, además de las simulaciones del motor.
+- [x] Verificar el retorno de foco y la colocación con distintas apps al cerrar, minimizar, ocultar y restaurar.
+- [x] Probar cambios rápidos de Space y foco en Mission Control, además de las simulaciones del motor.
+- [ ] Verificar con el teclado físico los atajos de traslado al escritorio anterior y siguiente. El envío desde el panel y la CLI se comprobó en macOS 27.3.
 - [ ] Comprobar la regla actual de Bitwarden cuando Ardia vuelva a solicitar una passkey.
 
 ## TODO · Reglas configurables (pendiente)

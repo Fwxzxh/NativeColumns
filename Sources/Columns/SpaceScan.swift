@@ -61,13 +61,19 @@ public struct SpaceScan {
             recovery[i].ids.subtract(missing)
         }
         recovery.removeAll { $0.ids.isEmpty }
+        // A later absence must remember earlier neighbors even if they return
+        // first. Only the current missing IDs inherit this recovery's lifetime.
+        var snapshot = reference
+        for previous in recovery.reversed() where previous.space == id {
+            snapshot = snapshot.includingAnchors(previous.ids.subtracting(excluding), from: previous.snapshot)
+        }
         let retained = missing.intersection(known ?? [])
         let transient = missing.subtracting(retained)
         if !transient.isEmpty {
-            recovery.append(Recovery(space: id, snapshot: reference, ids: transient, expires: now + 15))
+            recovery.append(Recovery(space: id, snapshot: snapshot, ids: transient, expires: now + 15))
         }
         if !retained.isEmpty {
-            recovery.append(Recovery(space: id, snapshot: reference, ids: retained, expires: .infinity))
+            recovery.append(Recovery(space: id, snapshot: snapshot, ids: retained, expires: .infinity))
         }
         if recovery.count > 32 { recovery.removeFirst(recovery.count - 32) }
         return false
