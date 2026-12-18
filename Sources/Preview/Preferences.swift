@@ -49,6 +49,10 @@ final class Preferences: ObservableObject {
         didSet { UserDefaults.standard.set(showSpaceNumber, forKey: "showSpaceNumber"); redraw?() }
     }
     @Published var available = false
+    @Published var writeMode = WriteMode(rawValue: UserDefaults.standard.string(forKey: "writeMode") ?? "")
+        ?? (UserDefaults.standard.bool(forKey: "parallelMotion") ? .parallel : .serial) {
+        didSet { UserDefaults.standard.set(writeMode.rawValue, forKey: "writeMode") }
+    }
     @Published var motionStyle = MotionStyle(rawValue: UserDefaults.standard.string(forKey: "motionStyle") ?? "")
         ?? (UserDefaults.standard.object(forKey: "animateScroll") as? Bool == false ? .instant : .native) {
         didSet { UserDefaults.standard.set(motionStyle.rawValue, forKey: "motionStyle"); redraw?() }

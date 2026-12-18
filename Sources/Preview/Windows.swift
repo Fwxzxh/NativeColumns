@@ -234,13 +234,27 @@ struct Window {
         var size = frame.size
         var actual = CGSize.zero
         if let value = AXValueCreate(.cgSize, &size),
-           AXUIElementSetAttributeValue(ax, kAXSizeAttribute as CFString, value) == .success,
+           writeGeometry(kAXSizeAttribute, value) == .success,
            let read = attribute(ax, kAXSizeAttribute), CFGetTypeID(read) == AXValueGetTypeID(),
            AXValueGetValue(read as! AXValue, .cgSize, &actual),
            abs(actual.width - size.width) <= 1, abs(actual.height - size.height) <= 1 {
             return true
         }
         return place(frame, on: desktop, from: edge)
+    }
+
+    func writeGeometry(_ attribute: String, _ value: AXValue) -> AXError {
+        let stats = Performance.shared
+        guard stats.motion.recording else {
+            return AXUIElementSetAttributeValue(ax, attribute as CFString, value)
+        }
+        let start = CACurrentMediaTime()
+        let result = AXUIElementSetAttributeValue(ax, attribute as CFString, value)
+        let ms = (CACurrentMediaTime() - start) * 1000
+        stats.motion.record(.init(bundle: app.bundleIdentifier ?? "unknown",
+            operation: attribute == kAXPositionAttribute ? "position" : "size",
+            ms: ms, success: result == .success))
+        return result
     }
 
     func place(_ frame: CGRect, on desktop: Desktop, from previous: CGRect? = nil) -> Bool {
@@ -254,10 +268,10 @@ struct Window {
             switch step {
             case .move(var point):
                 guard let value = AXValueCreate(.cgPoint, &point) else { return false }
-                result = AXUIElementSetAttributeValue(ax, kAXPositionAttribute as CFString, value)
+                result = writeGeometry(kAXPositionAttribute, value)
             case .resize(var size):
                 guard let value = AXValueCreate(.cgSize, &size) else { return false }
-                result = AXUIElementSetAttributeValue(ax, kAXSizeAttribute as CFString, value)
+                result = writeGeometry(kAXSizeAttribute, value)
             }
             guard result == .success else { return false }
         }

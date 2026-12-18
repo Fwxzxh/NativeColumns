@@ -36,7 +36,7 @@ struct SettingsView: View {
                     AppDragIcon { model.verifyAccess() }.frame(width: 34, height: 34)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("NativeColumns").font(.headline)
-                        Text("0.37").font(.caption).foregroundStyle(.secondary)
+                        Text("0.46").font(.caption).foregroundStyle(.secondary)
                     }
                 }.padding(.bottom, 18)
                 ForEach(SectionName.allCases, id: \.self) { page in
@@ -233,6 +233,12 @@ struct SettingsView: View {
                         .accessibilityLabel("Velocidad").controlSize(.small)
                     Text(String(format: "%.1f×", model.motionSpeed)).monospacedDigit().frame(width: 42)
                 }.font(.callout).disabled(model.motionStyle == .instant || reduceMotion)
+                Picker("Escrituras", selection: $model.writeMode) {
+                    Text("En serie").tag(WriteMode.serial)
+                    Text("Paralelas").tag(WriteMode.parallel)
+                    Text("Adaptativas (experimental)").tag(WriteMode.adaptive)
+                    Text("Asíncronas (experimental)").tag(WriteMode.async)
+                }.disabled(model.motionStyle == .instant || reduceMotion)
                 if reduceMotion {
                     Text("macOS tiene activado Reducir movimiento").font(.caption).foregroundStyle(.secondary)
                 }

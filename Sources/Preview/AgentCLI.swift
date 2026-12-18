@@ -27,7 +27,9 @@ struct AgentOptions {
 }
 
 @MainActor enum AgentCLI {
-    static let help = [
+    static let help = actionHelp + navigationHelp + [
+        "motion show|serial|parallel|adaptive|async",
+        "telemetry show|frames|reset", "telemetry sample [--seconds 1..30]",
         "apps list", "layout show [--space current|N]", "windows list [--space current|N] [--app NAME|--bundle ID] [--titles]",
         "windows focused [--titles]", "windows explain [--id NUMBER] [--titles]",
         "windows watch [--app NAME|--bundle ID] [--next] [--timeout 1..600] [--titles]",
@@ -71,8 +73,19 @@ struct AgentOptions {
 
     static func run(_ args: [String]) -> Never {
         do {
+            if let group = args.first, ["overview","find","focus","navigate","wait"].contains(group) {
+                try navigation(args)
+                exit(0)
+            }
             let command = args.prefix(2).joined(separator: " ")
             switch command {
+            case "motion show", "motion serial", "motion parallel", "motion adaptive", "motion async":
+                guard args.count == 2, let query = ActionPort.MotionQuery(rawValue: args[1]) else {
+                    throw AgentError.usage
+                }
+                try emit(ActionPort.motion(query))
+            case "telemetry show", "telemetry frames", "telemetry reset", "telemetry sample":
+                try telemetry(args)
             case "--help": try emit(help)
             case "apps list" where args.count == 2: try emit(apps)
             case "layout show":
@@ -82,7 +95,7 @@ struct AgentOptions {
             case "rules add", "rules update", "rules remove": try modify(args)
             case "windows focused", "windows explain", "rules explain", "windows list", "windows watch":
                 try inspect(args)
-            default: throw AgentError.usage
+            default: try action(args)
             }
             exit(0)
         } catch {

@@ -9,6 +9,7 @@ final class FocusMonitor: NSObject {
     lazy var panel = PreferencesPanel(model: preferences)
     let tabs = TabBars()
     private let border = OutlinePanel()
+    var outlineID: UInt32? { border.isVisible ? UInt32(exactly: border.windowNumber) : nil }
     private let windowID = dlsym(dlopen(nil, RTLD_LAZY), "_AXUIElementGetWindow")
     private var observer: AXObserver?
     private var pid: pid_t?

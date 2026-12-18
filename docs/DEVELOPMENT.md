@@ -60,3 +60,19 @@ Para una apertura animada, separar el tiempo hasta el borde de entrada del tiemp
 Con dos aplicaciones en tiling, anotar el marco de una ventana temporal y minimizarla. Volver a activarla desde el Dock y comparar el marco. Repetir ocultando la app con ⌘H. Si la ventana regresa en segundo plano, su columna puede quedar al borde hasta que reciba el foco. Repetir después de más de 15 segundos y con cambios de Space. Comprobar que un clic en otra ventana o un diálogo activo impida la recuperación automática del foco.
 
 Las pruebas de WorkspaceTests simulan 1.000 cambios entre cuatro escritorios y una ausencia de una hora con ventanas agrupadas. La integración con Mission Control se comprueba por separado en macOS.
+
+## Desplazamiento desde Mail
+
+Usar tres columnas al 50 % con Spotify, Mail y una columna de pestañas de Slack y Discord. Empezar con Spotify y Mail visibles. Registrar la posición horizontal en WindowServer al pulsar ⌥→ dos veces y luego ⌥← dos veces, dejando terminar cada transición. El primer cambio en cada dirección solo mueve el foco. En el segundo, comprobar que Mail recorre posiciones intermedias y que el destino recibe el foco al terminar. Medir por separado la espera anterior al primer movimiento y las pausas entre posiciones.
+
+Repetir desde Mail e invertir la dirección antes del último fotograma. Debe conservar el foco en Mail. Repetir con un clic sobre un panel que no se active y comprobar que el destino pendiente no robe el foco. Probar también al cambiar de escritorio y con Reducir movimiento.
+
+## Comprobaciones de navegación y movimiento en 0.44
+
+Con la sesión desbloqueada, instala una compilación firmada según [SIGNING.md](SIGNING.md). Verifica la identidad y que la app abierta y la CLI correspondan a la misma versión. Usa un escritorio de pruebas con tres columnas y dos pestañas en la tercera. Guarda el escritorio, el foco, la pestaña y el modo de escritura originales antes de comenzar.
+
+1. Contrasta `overview` con `layout show --space N`. Comprueba que `find` devuelva todas las coincidencias sin cambiar de escritorio y que una búsqueda ambigua por nombre con `focus` devuelva `ambiguous_window`.
+2. Activa una pestaña con `focus --space N --column 3 --tab 1`. Confirma con `overview --space current` el foco y la selección. Prueba `navigate next-tab` y `navigate previous-tab`. Verifica que las pestañas ocultas y las columnas fuera de pantalla carezcan de `visiblePoint`.
+3. Recorre las tres columnas en ambos sentidos. Comprueba `wait --settled` tras una inversión de dirección y durante una transferencia de foco desde Mail. Verifica que el foco real, la selección y las posiciones coincidan al terminar.
+4. Alterna los modos en orden paralelo, adaptativo, adaptativo, paralelo. Reinicia la telemetría antes de cada recorrido e inicia `telemetry sample --seconds 10` en otra terminal. Mantén el mismo orden, intervalos y selección de pestañas. Registra las muestras útiles, episodios, profundidad y duración de solapamientos junto con `workMs`, errores de escritura y proporción de ciclos tardíos. No compares únicamente recuentos brutos ni interpretes los sondeos como fotogramas presentados.
+5. Restaura el modo de escritura, las pestañas y el foco originales. Comprueba el escritorio activo y el orden de las columnas.

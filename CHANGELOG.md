@@ -1,5 +1,49 @@
 # Historial de NativeColumns
 
+## 0.46 · 2026-12-17
+
+- El movimiento asíncrono limita la ventaja respecto a las posiciones confirmadas a 112 puntos lógicos. La telemetría cuenta los ciclos limitados con `leadLimitedFrames`.
+
+## 0.45 · 2026-12-17
+
+- Modo asíncrono experimental para desplazamientos horizontales, seleccionable en Apariencia o con `motion async`. Cada proceso avanza a su ritmo, sin acumular posiciones intermedias.
+- Telemetría de ciclos asíncronos y propuestas omitidas por proceso ocupado.
+
+## 0.44 · 2026-12-17
+
+- Foco por aplicación, ID, columna, fila o pestaña. Navegación relativa y cambio de escritorio mediante los atajos habilitados de Mission Control.
+- `wait --settled` compara el foco y los marcos de WindowServer con el estado del gestor.
+
+## 0.43 · 2026-12-17
+
+- `overview` y `find` reúnen escritorios, columnas, pestañas y ventanas con visibilidad estimada y puntos interiores en pantalla.
+
+## 0.42 · 2026-12-17
+
+- Modo experimental `adaptive` con prioridad direccional y ajuste según la latencia de cada proceso.
+- Medición de la profundidad y la duración estimada de los solapamientos.
+
+## 0.41 · 2026-12-17
+
+- Movimiento paralelo experimental entre procesos durante la navegación horizontal. Se activa en Ajustes o mediante `motion parallel`. El modo predeterminado sigue siendo `serial`.
+- La telemetría identifica el modo de cada ciclo y cuenta los ciclos paralelos.
+
+## 0.40 · 2026-12-17
+
+- Telemetría local de animaciones por aplicación y ciclo de pantalla. La CLI consulta y reinicia el historial en memoria con `telemetry show`, `frames` y `reset`.
+- `telemetry sample` mide huecos y superposiciones transitorias entre columnas desde la CLI.
+
+## 0.39 · 2026-12-17
+
+- Al navegar desde Mail a otra app con desplazamiento animado, NativeColumns termina de mover las columnas antes de activar el destino. Si ya está visible y no se necesita animación, cambia el foco de inmediato.
+- Las flechas consecutivas parten de la selección pendiente. Un clic, un cambio de escritorio o una nueva selección cancelan la activación anterior.
+
+## 0.38 · 2026-12-17
+
+- La CLI permite enfocar, separar, reincorporar y enviar ventanas por ID a otro escritorio.
+- Agrupación en pestañas o filas, separación, intercambio, anchos, parejas proporcionales y equilibrio. Las ediciones en escritorios inactivos se guardan hasta visitarlos.
+- Enviar una ventana de segundo plano conserva la selección de las demás pestañas.
+
 ## 0.37 · 2026-12-17
 
 - `layout show --space N` y `windows list --space N` consultan otro escritorio sin activarlo. La salida indica el número de Mission Control, la procedencia de la distribución y el último foco guardado si sigue disponible.

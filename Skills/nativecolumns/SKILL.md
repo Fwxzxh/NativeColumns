@@ -1,6 +1,6 @@
 ---
 name: nativecolumns
-description: Consulta y modifica NativeColumns en macOS. Úsala para inspeccionar ventanas, diagnosticar tiling y flotantes, capturar aperturas, administrar reglas por app o diálogo, consultar columnas y pestañas y ajustar escritorios y márgenes.
+description: Consulta y modifica NativeColumns en macOS. Úsala para inspeccionar ventanas, medir animaciones y diagnosticar tirones, tiling y flotantes, capturar aperturas, administrar reglas por app o diálogo, mover y enfocar ventanas, agrupar pestañas o filas, intercambiar y redimensionar columnas y ajustar escritorios y márgenes.
 ---
 
 Ejecuta los comandos con la cuenta local del usuario. Consulta primero el estado en JSON.
@@ -93,3 +93,53 @@ El alcance por defecto es `standard`. `--focused` obtiene la app y el tipo de ve
 ```
 
 Inicia la espera antes de que aparezca la ventana. Para una app cerrada usa `--bundle`. Sin `--next` devuelve una línea JSON por apertura durante el plazo de 1 a 600 segundos (60 por defecto). La captura termina al cambiar de escritorio. Si caduca sin resultados, informa que no hubo coincidencias. Usa el bundle y tipo capturados para la regla aunque el foco haya cambiado. Si solo se pidió diagnosticar o proponer, no guardes cambios.
+
+## Acciones de ventanas y columnas desde 0.38
+
+Con la app abierta, usa `windows list` y `layout show` justo antes de actuar. Identifica las ventanas por ID numérico. Si varias coinciden, distingue por foco, columna o título cuando haga falta. Si la petición sigue siendo ambigua, pide al usuario que identifique la ventana. No confundas los IDs con PID ni UUID de reglas. Revisa después la distribución y el inventario correspondiente.
+
+Ejemplos independientes con IDs ya identificados en las variables `a` y `b`
+
+```sh
+"$ncwm" windows focus --id "$a"
+"$ncwm" windows float --id "$a"
+"$ncwm" windows tile --id "$a"
+"$ncwm" windows move --space 10 --id "$a" --to 2
+"$ncwm" layout group --id "$a" --with "$b" --style tabs
+"$ncwm" layout group --id "$a" --with "$b" --style rows
+"$ncwm" layout split --id "$a" --side right
+"$ncwm" layout swap --id "$a" --with "$b"
+"$ncwm" layout pair --id "$a" --with "$b" --width 60
+"$ncwm" layout width --id "$a" --width 100
+"$ncwm" layout balance
+```
+
+- `focus`, `float` y `tile` operan en el escritorio activo. Las dos últimas acciones separan o reincorporan una ventana compatible en tiling y no crean reglas permanentes.
+- `move` usa `--space` como origen y `--to` como destino de Mission Control. Verifica ambos escritorios. Los destinos en tiling reorganizan las ventanas al visitarlos.
+- Las ediciones de columnas aceptan `--space N` y requieren tiling. Si se pidió activarlo, usa primero `--config mode N tiling`. Para otro escritorio, `saved_for_visit` significa que se guardó la distribución y se comprobará la compatibilidad real al visitarlo. Sin `--space` se usa el escritorio activo.
+- `group` incorpora la primera ventana a la columna de la segunda y cambia el modo de todo el grupo. `split` la separa a izquierda o derecha. `swap` intercambia columnas completas. `pair` extrae las dos ventanas y las coloca juntas en el orden indicado. El ancho de la segunda es el complemento del primero. `width` ajusta toda la columna. Los porcentajes admitidos son 5–95 y, solo para `width`, 100 para ancho completo. Los mínimos de cada app pueden limitar el resultado. `balance` restablece todos los anchos al 50 % y equilibra las alturas del escritorio.
+- Si aparece `unconfirmed`, vuelve a consultar el estado antes de repetir. Repetir un intercambio puede deshacer el cambio.
+
+## Telemetría desde 0.40
+
+Consulta primero `"$ncwm" telemetry show` para ver las últimas 256 actualizaciones de animación. Compara mediana, p95 y máximo de `apps[bundle].writeMs` con `intervalMs`. Usa `"$ncwm" telemetry frames` para correlacionar escrituras lentas con ciclos concretos y su transición. Las escrituras son llamadas de posición o tamaño de Accesibilidad. Distingue omisiones deliberadas (`skipped`), ciclos procesados tarde (`late`) y posibles intervalos sin callback (`missedEstimate`). No sumes estas cifras como pérdidas visibles. Usa `"$ncwm" telemetry reset` solo para empezar una medición nueva solicitada o borrar el historial.
+
+Para investigar huecos entre columnas, inicia `"$ncwm" telemetry sample --seconds 6` antes del recorrido en el escritorio activo. Acepta 1–30 segundos. Comprueba `expectedGapPt`, `pairs[].absoluteErrorPt`, `overlaps` y los recuentos. El muestreo observa posiciones de WindowServer durante el movimiento. No equivale a observar los píxeles presentados. Si no hay muestras, no concluyas que el error fue cero. La lectura detallada es local y se pierde al reiniciar la app.
+
+## Movimiento experimental desde 0.41
+
+Consulta `"$ncwm" motion show`. Para activar el movimiento paralelo entre procesos usa `"$ncwm" motion parallel`. Para volver al comportamiento predeterminado usa `"$ncwm" motion serial`. La preferencia persiste y se aplica al siguiente desplazamiento. Para comparar recorridos revisa `parallelFrames` y la marca `parallel` por ciclo. Compara `workMs` y la proporción de ciclos tardíos entre los procesados. Las escrituras de procesos distintos pueden solaparse y cada ciclo espera a que finalicen.
+
+## Navegación de agentes desde 0.44
+
+Comprueba `"$ncwm" --help` antes de usar comandos nuevos con una instalación anterior. Empieza por `"$ncwm" overview` o `"$ncwm" find Slack`. Ambos aceptan `--space N`. Distingue `live`, `snapshot` y `configuration`. La visibilidad es geométrica. `visiblePoint` no identifica un control ni garantiza un clic seguro.
+
+Para activar una coincidencia exacta y única usa `"$ncwm" focus Slack`, o desambigua con `focus --id ID`. Puedes usar `focus --space 10 --column 3 --tab 1`, `--row N` para filas o `focus --space N` para visitar un escritorio. El cambio requiere el atajo numerado de Mission Control. Para navegar usa `navigate left|right|up|down|first|last|previous|next-tab|previous-tab`. Los índices empiezan en 1. Tras usar atajos, ejecuta `wait --settled --timeout 4` antes de tomar otra captura. Si falla o caduca, vuelve a consultar el estado antes de repetir la acción.
+
+El modo `motion adaptive` desde 0.42 ajusta la prioridad según dirección y latencia. Compara `adaptiveFrames`, `workMs`, `overlapDepthPt` y `overlapDurationMs` en recorridos equivalentes. El recuento de duraciones corresponde a episodios y el de profundidades a muestras.
+
+## Movimiento asíncrono desde 0.45
+
+Activa el experimento con `motion async` y vuelve al paralelo con `motion parallel`. Verifica `motion show`. En `telemetry show`, `asyncFrames` cuenta ciclos asíncronos y `deferredPositions` cuenta propuestas omitidas por procesos ocupados. Las escrituras se registran al recoger el resultado. `workMs` mide el trabajo del hilo principal y puede excluir la mayor parte del tiempo de Accesibilidad. Mide también la duración hasta la confirmación de foco y los solapamientos.
+
+Desde 0.46, `motion async` limita el avance a 112 puntos lógicos respecto de las posiciones confirmadas. Comprueba `leadLimitedFrames` y `leadLimited`. Para evaluar el resultado, mide también el tiempo hasta estabilizar el foco y los solapamientos de WindowServer. El límite no garantiza que las apps presenten cada movimiento al mismo tiempo.

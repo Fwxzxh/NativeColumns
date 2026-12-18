@@ -5,6 +5,9 @@ struct LayoutState: Codable {
     let space: UInt64
     let strip: Strip?
     let frames: [UInt32: CGRect]
+    var animating: Bool?
+    var busy: Bool?
+    var outlineID: UInt32?
 
     struct Report: Encodable {
         struct Frame: Encodable {

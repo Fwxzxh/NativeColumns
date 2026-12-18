@@ -5,6 +5,7 @@ import Columns
 @MainActor
 final class Performance {
     static let shared = Performance()
+    var motion = MotionTelemetry()
     private var dispatch = LatencyStats()
     private var handler = LatencyStats()
     private var movement = LatencyStats()
@@ -36,9 +37,9 @@ final class Performance {
         awaitingMove = event != nil
     }
 
-    func moved() {
+    func moved(at time: Double = ProcessInfo.processInfo.systemUptime) {
         if awaitingMove, let start {
-            movement.append(ProcessInfo.processInfo.systemUptime - start)
+            movement.append(time - start)
             awaitingMove = false
         }
     }

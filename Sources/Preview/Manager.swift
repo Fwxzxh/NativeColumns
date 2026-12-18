@@ -111,6 +111,8 @@ final class Manager: NSObject, NSApplicationDelegate {
                      NSWorkspace.didTerminateApplicationNotification] {
             center.addObserver(self, selector: #selector(schedule), name: name, object: nil)
         }
+        animation.onHandoffCancelled = { [weak self] in self?.schedule() }
+        animation.onHandoff = { [weak self] in self?.completeHandoff($0) }
         animation.stateChanged = { [weak self] moving in self?.monitor.setScrolling(moving) }
         monitor.frames = { [weak self] space in self?.diagramFrames[space] ?? [:] }
         monitor.quickCommand = { [weak self] command in self?.run(command) }
@@ -165,7 +167,16 @@ final class Manager: NSObject, NSApplicationDelegate {
         EnhancedUI.shared.recover()
         LayoutPort.start { [weak self] in
             guard let self, let id = Desktop.currentID() else { return nil }
-            return LayoutState(space: id, strip: self.layouts[id], frames: self.diagramFrames[id] ?? [:])
+            return LayoutState(space: id, strip: self.layouts[id], frames: self.diagramFrames[id] ?? [:],
+                               animating: self.animation.isRunning,
+                               busy: self.movingWindow || self.spaceSync != nil || self.animation.handoff != nil
+                                   || self.focusWork?.isCancelled == false || self.timer?.isCancelled == false
+                                   || self.scanRetry?.isCancelled == false || self.returnWork?.isCancelled == false,
+                               outlineID: self.monitor.outlineID)
+        }
+        ActionPort.start(preferences: monitor.preferences) { [weak self] action in
+            guard let self else { throw AgentError.changed }
+            return try self.applyAction(action)
         }
         monitor.start()
         syncNavigation()
@@ -314,6 +325,8 @@ final class Manager: NSObject, NSApplicationDelegate {
         monitor.preferences.spaces = SpaceInfo.list()
         timer?.cancel()
         focusWork?.cancel()
+        focusWork = nil
+        timer = nil
         expectedFocus = nil
         cache = nil
         animation.cancel()
@@ -336,6 +349,7 @@ final class Manager: NSObject, NSApplicationDelegate {
     // Retry briefly if the overlay is still visible or the target isn't ready.
     private func checkReturnFocus(_ space: UInt64, began: TimeInterval, attempt: Int = 0) {
         let work = DispatchWorkItem { [weak self] in
+            self?.returnWork = nil
             guard let self, !self.movingWindow, AXIsProcessTrusted(),
                   let desktop = Desktop.current(), desktop.id == space,
                   let layout = self.layouts[space], !self.animation.isRunning,
@@ -406,6 +420,7 @@ final class Manager: NSObject, NSApplicationDelegate {
                                    attempt: Int = 0) {
         returnWork?.cancel()
         let work = DispatchWorkItem { [weak self] in
+            self?.returnWork = nil
             guard let self, !self.movingWindow, self.spaceSync == nil,
                   self.lastSpace == closed.space,
                   self.lastIDs.first == target.id || self.lastIDs.first == closed.id,
@@ -489,9 +504,11 @@ final class Manager: NSObject, NSApplicationDelegate {
 
     private func focusChanged(after delay: Int = 24) {
         focusWork?.cancel()
+        focusWork = nil
         guard !layouts.isEmpty else { return }
         let work = DispatchWorkItem { [weak self] in
             guard let self else { return }
+            self.focusWork = nil
             if let expected = self.expectedFocus, ProcessInfo.processInfo.systemUptime < expected.deadline,
                self.lastSpace == Desktop.currentID(), Window.focusedID() == expected.id {
                 Performance.shared.confirmations += 1
@@ -513,7 +530,10 @@ final class Manager: NSObject, NSApplicationDelegate {
     private func enqueue(after milliseconds: Int) {
         timer?.cancel()
         guard !layouts.isEmpty else { return }
-        let work = DispatchWorkItem { [weak self] in self?.run(nil) }
+        let work = DispatchWorkItem { [weak self] in
+            self?.timer = nil
+            self?.run(nil)
+        }
         timer = work
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(milliseconds), execute: work)
     }
@@ -598,7 +618,7 @@ final class Manager: NSObject, NSApplicationDelegate {
         _ = save()
     }
 
-    private func run(_ command: Command?, retry: Int = 0, eventTime: Double? = nil, fading: UInt32? = nil) {
+    private func run(_ command: Command?, retry: Int = 0, eventTime: Double? = nil, fading: UInt32? = nil, floatingTarget: SavedWindow? = nil) {
         if command == .settings {
             monitor.togglePanel()
             return
@@ -629,12 +649,13 @@ final class Manager: NSObject, NSApplicationDelegate {
         }
         if command == nil {
             if NSEvent.pressedMouseButtons != 0 { enqueue(after: 24); return }
-            if animation.isRunning && Window.focusedID() == lastIDs.first {
+            if animation.isRunning && Window.focusedID() == (animation.handoff?.source.id ?? lastIDs.first) {
                 // A second window may have opened or closed without moving the focus.
                 if cache == nil { enqueue(after: 80) }
                 return
             }
         }
+        animation.drain()
         if command == .restore { timer?.cancel(); restore(desktop, Window.scan(desktop, restoring: journal)); return }
         var pending = false
         let cached = eventTime == nil ? nil : cache?.refreshed(on: desktop)
@@ -663,7 +684,9 @@ final class Manager: NSObject, NSApplicationDelegate {
         }
         if released { _ = save() }
         if command == .toggleFloating {
-            guard let focused = Window.focusedID(), let w = windows.first(where: { $0.id == focused }),
+            guard let focused = floatingTarget?.id ?? Window.focusedID(),
+                  let w = windows.first(where: { $0.id == focused }),
+                  floatingTarget.map({ $0.matches(w.record) }) ?? true,
                   let layout = layouts[desktop.id], Desktop.current()?.id == desktop.id else { return }
             animation.cancel()
             cache = nil
@@ -706,6 +729,7 @@ final class Manager: NSObject, NSApplicationDelegate {
             if waiting || scan.needsFollowUp {
                 // Check once more after a confirmed absence: a late AX window may not send a creation event.
                 let work = DispatchWorkItem { [weak self] in
+                    self?.scanRetry = nil
                     guard let self, Desktop.currentID() == space else { return }
                     if waiting && command != nil { self.syncNavigation() }
                     else { self.run(nil) }
@@ -740,6 +764,7 @@ final class Manager: NSObject, NSApplicationDelegate {
             let retry = retries
             timer?.cancel()
             let work = DispatchWorkItem { [weak self] in
+                self?.timer = nil
                 guard let self, Desktop.current()?.id == desktop.id else { return }
                 if self.layouts[desktop.id] == nil && command == .tile {
                     self.run(.tile, retry: retry)
@@ -763,8 +788,20 @@ final class Manager: NSObject, NSApplicationDelegate {
             navigation(false)
             return
         }
-        let front = focused.flatMap { ids.contains($0) ? $0 : nil }
+        let actual = focused.flatMap { ids.contains($0) ? $0 : nil }
             ?? spaceFocus.preferred(in: desktop.id, live: windows.map(\.record))?.id ?? first
+        // During a slide the keyboard navigates from the logical selection, even
+        // though Mail is still the key window until the last frame is written.
+        var front = actual
+        if let pending = animation.handoff {
+            if eligible, actual == pending.source.id, pending.source.space == desktop.id,
+               windows.contains(where: { $0.record.matches(pending.destination.record) }),
+               Self.noClick(since: pending.began) {
+                front = pending.destination.id
+            } else {
+                animation.handoff = nil
+            }
+        }
         if layouts[desktop.id] != nil && !navigation(eligible && ids.count > 1) { NSSound.beep(); return }
         if command == nil {
             if lastSpace == desktop.id && ids == lastIDs && lastIDs.first == front { return }
@@ -837,7 +874,6 @@ final class Manager: NSObject, NSApplicationDelegate {
         let flush = DispatchWorkItem { [weak self] in self?.flushLayouts() }
         snapshotTimer = flush
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: flush)
-        if eligible || recalled?.current == selected.id { spaceFocus.remember(selected.record) }
         lastSpace = desktop.id
         lastIDs = [focus] + ids.filter { $0 != focus }
         if cached == nil { observe(windows, floating: floating) }
@@ -846,7 +882,19 @@ final class Manager: NSObject, NSApplicationDelegate {
         let animate = command != .tile && (reflow || travel != 0 || animation.isRunning)
         let config = monitor.preferences
         animation.apply(participants, frames: frames, desktop: desktop, travel: travel, reflow: reflow, arrivals: arrivals,
-                        opening: opening, style: animate ? config.motionStyle : .instant, speed: config.motionSpeed, eventTime: eventTime)
+                        opening: opening, style: animate ? config.motionStyle : .instant, speed: config.motionSpeed, mode: config.writeMode,
+                        eventTime: eventTime)
+        // Mail can spend hundreds of milliseconds resigning key status. Its
+        // synchronous AX position writes must finish before deactivation.
+        if eligible, command != nil, command != .tile, focus != actual, animation.isRunning,
+           let source = windows.first(where: { $0.id == actual }),
+           source.app.bundleIdentifier?.lowercased() == "com.apple.mail",
+           source.record.pid != selected.record.pid {
+            animation.handoff = .init(source: source.record, destination: selected,
+                                      began: eventTime ?? ProcessInfo.processInfo.systemUptime)
+        } else if eligible || recalled?.current == selected.id {
+            spaceFocus.remember(selected.record)
+        }
         monitor.tabs.prepare(strip, windows: participants)
         monitor.schedule()
         if let closed {
@@ -864,8 +912,36 @@ final class Manager: NSObject, NSApplicationDelegate {
             }
         }
         if command == nil && ids.first == focus { return }
-        if command != nil && focus != front {
-            expectedFocus = (focus, ProcessInfo.processInfo.systemUptime + 0.20)
+        guard animation.handoff == nil else { return }
+        raise(selected, activate: command != nil && focus != actual)
+    }
+
+    private static func noClick(since began: TimeInterval) -> Bool {
+        let elapsed = ProcessInfo.processInfo.systemUptime - began
+        return NSEvent.pressedMouseButtons == 0 &&
+            [CGEventType.leftMouseDown, .rightMouseDown, .otherMouseDown].allSatisfy {
+                CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: $0) > elapsed
+            }
+    }
+
+    private func completeHandoff(_ pending: ScrollAnimation.Handoff) {
+        let target = pending.destination
+        guard let desktop = Desktop.current(), desktop.id == pending.source.space,
+              !movingWindow, spaceSync == nil, layouts[desktop.id]?.current == target.id,
+              !target.app.isTerminated, !target.app.isHidden, desktop.contains(target.id),
+              Window.focusedID() == pending.source.id, Self.noClick(since: pending.began),
+              Window.visibleIDs()?.contains(target.id) == true else {
+            schedule()
+            return
+        }
+        spaceFocus.remember(target.record)
+        raise(target, activate: true)
+        monitor.schedule()
+    }
+
+    private func raise(_ selected: Window, activate: Bool) {
+        if activate {
+            expectedFocus = (selected.id, ProcessInfo.processInfo.systemUptime + 0.20)
             if !selected.app.isActive { selected.app.activate() }
             AXUIElementSetAttributeValue(selected.ax, kAXMainAttribute as CFString, kCFBooleanTrue)
             AXUIElementSetAttributeValue(AXUIElementCreateApplication(selected.record.pid),
@@ -882,6 +958,7 @@ final class Manager: NSObject, NSApplicationDelegate {
     }
 
     private func activateWindow(_ selected: Window) {
+        animation.handoff = nil
         expectedFocus = nil
         if !selected.app.isActive { selected.app.activate() }
         AXUIElementSetAttributeValue(selected.ax, kAXMainAttribute as CFString, kCFBooleanTrue)
@@ -892,6 +969,7 @@ final class Manager: NSObject, NSApplicationDelegate {
     }
 
     private func quit() {
+        animation.drain()
         timer?.cancel()
         if AXIsProcessTrusted(), let desktop = Desktop.current(), layouts[desktop.id] != nil {
             restore(desktop, Window.scan(desktop, restoring: journal))
@@ -971,6 +1049,11 @@ extension Manager {
             moveError("Enfoca una ventana normal de este escritorio.")
             return
         }
+        _ = beginMove(window.record, app: window.app, from: desktop, to: info)
+    }
+
+    private func beginMove(_ record: SavedWindow, app: NSRunningApplication, from desktop: Desktop,
+                           to info: SpaceInfo) -> Bool {
         animation.cancel()
         cache = nil
         timer?.cancel()
@@ -978,37 +1061,41 @@ extension Manager {
         expectedFocus = nil
         movingWindow = true
         keyboard.message = "Enviando al escritorio \(info.number)…"
-        if #available(macOS 27, *) {
-            let transfer = MissionTransfer(window: focused, owner: window.record.pid, source: desktop,
-                                           destination: info, spaces: spaces)
+        // Mission Control requires the focused window on the active desktop.
+        // Keep the existing ID-based CLI route for other sources.
+        if #available(macOS 27, *), Desktop.currentID() == desktop.id, Window.focusedID() == record.id {
+            let transfer = MissionTransfer(window: record.id, owner: record.pid, source: desktop,
+                                           destination: info, spaces: SpaceInfo.list())
             Task { @MainActor in
                 let outcome = await transfer.perform()
-                self.confirmMove(window, from: desktop, to: info, attempt: 0, route: outcome)
+                self.confirmMove(record, app: app, from: desktop, to: info, attempt: 0, route: outcome)
             }
-            return
+            return true
         }
-        guard NCRequestMove(focused, destination) else {
+        guard NCRequestMove(record.id, info.id) else {
             movingWindow = false
             Diagnostics.recordMove(source: desktop, destination: info, outcome: "requestRejected", checks: 0)
             moveError("macOS rechazó el traslado.")
-            return
+            return false
         }
-        confirmMove(window, from: desktop, to: info, attempt: 0)
+        confirmMove(record, app: app, from: desktop, to: info, attempt: 0)
+        return true
     }
 
-    private func confirmMove(_ window: Window, from source: Desktop, to destination: SpaceInfo,
+    private func confirmMove(_ record: SavedWindow, app: NSRunningApplication, from source: Desktop,
+                             to destination: SpaceInfo,
                              attempt: Int, route: String = "bridge") {
         let target = Desktop(id: destination.id, area: source.area)
-        guard !window.app.isTerminated, target.contains(window.id) else {
-            if attempt < 12 && !window.app.isTerminated {
+        guard !app.isTerminated, target.contains(record.id) else {
+            if attempt < 12 && !app.isTerminated {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
-                    self?.confirmMove(window, from: source, to: destination, attempt: attempt + 1, route: route)
+                    self?.confirmMove(record, app: app, from: source, to: destination, attempt: attempt + 1, route: route)
                 }
             } else {
                 movingWindow = false
                 Diagnostics.recordMove(source: source, destination: destination,
-                                       outcome: window.app.isTerminated ? "appExited" : "destinationUnconfirmed",
-                                       checks: window.app.isTerminated ? attempt : attempt + 1, route: route)
+                                       outcome: app.isTerminated ? "appExited" : "destinationUnconfirmed",
+                                       checks: app.isTerminated ? attempt : attempt + 1, route: route)
                 moveError("No se pudo confirmar el destino. Comprueba Mission Control.")
                 syncNavigation()
             }
@@ -1016,11 +1103,10 @@ extension Manager {
         }
         movingWindow = false
         Diagnostics.recordMove(source: source, destination: destination, outcome: "confirmed", checks: attempt + 1, route: route)
-        let record = window.record
         journal.depart(record, to: destination.id, tiled: settings.modes[destination.key] == .tiling)
         if var strip = layouts[source.id] {
-            let rest = strip.order.filter { $0 != record.id }
-            strip.update(windows:rest, focused:rest.first)
+            strip.removeForTransfer(record.id)
+            diagramFrames[source.id]?[record.id] = nil
             layouts[source.id] = strip
             snapshot(source.id)
         }
@@ -1029,5 +1115,102 @@ extension Manager {
         keyboard.message = "Ventana enviada al escritorio \(destination.number)."
         monitor.schedule()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) { [weak self] in self?.syncNavigation() }
+    }
+}
+
+extension Manager {
+    private func applyAction(_ request: WindowAction) throws -> ActionReply {
+        guard AXIsProcessTrusted() else { throw AgentError("accessibility_required", "Falta Accesibilidad.") }
+        guard !movingWindow, spaceSync == nil, NSEvent.pressedMouseButtons == 0 else {
+            throw AgentError("busy", "Hay un traslado o cambio de escritorio en curso.")
+        }
+        let spaces = SpaceInfo.list()
+        guard let active = Desktop.current(),
+              let info = spaces.first(where: { $0.id == request.space }), info.current == request.current else {
+            throw AgentError.changed
+        }
+        let desktop = Desktop(id: info.id, area: active.area)
+        let inventory = try Window.inventory(desktop)
+        let ids = request.operation.ids
+        let invalid = AgentError("window_changed", "La ventana no está disponible. Consulta windows list.")
+        guard Set(ids).count == ids.count, request.targets.count == ids.count else { throw AgentError.usage }
+        for id in ids {
+            guard let original = request.targets.first(where: { $0.id == id }),
+                  let (app, record) = inventory.first(where: { $0.1.matches(original) }),
+                  !app.isTerminated else { throw invalid }
+            if let ax = Window.elements(record.pid)[id] {
+                let decision = Window.decision(app, ax, layer: 0, area: active.area, size: record.frame.size, id: id)
+                guard decision.mode == .tiled || decision.mode == .floating else { throw invalid }
+                if case .move = request.operation {
+                    guard attribute(ax, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole,
+                          attribute(ax, kAXModalAttribute) as? Bool != true else { throw invalid }
+                }
+            } else if info.current { throw invalid }
+        }
+        guard Desktop.currentID() == active.id, ids.allSatisfy(desktop.contains) else { throw AgentError.changed }
+        switch request.operation {
+        case let .move(id, destination):
+            guard destination != info.id, let target = spaces.first(where: { $0.id == destination }),
+                  let (app, record) = inventory.first(where: { $0.1.id == id }) else { throw AgentError.usage }
+            guard beginMove(record, app: app, from: desktop, to: target) else {
+                throw AgentError("move_rejected", "macOS rechazó el traslado.")
+            }
+            return ActionReply("requested")
+        case let .focus(id):
+            guard info.current, let (app, record) = inventory.first(where: { $0.1.id == id }),
+                  let ax = Window.elements(record.pid)[id] else { throw invalid }
+            activateWindow(Window(app: app, ax: ax, record: record))
+            return ActionReply("requested")
+        case let .floating(id, desired):
+            guard info.current, let strip = layouts[info.id],
+                  let record = inventory.first(where: { $0.1.id == id })?.1 else { throw invalid }
+            func detached() -> Bool { journal.exceptions?.contains { $0.matches(record) } == true }
+            guard detached() || strip.order.contains(id) else { throw invalid }
+            if detached() != desired { run(.toggleFloating, floatingTarget: record) }
+            guard detached() == desired else { throw invalid }
+            return ActionReply("applied")
+        case let .arrange(edit):
+            guard settings.modes[info.key] == .tiling else {
+                throw AgentError("floating_space", "Activa tiling en el escritorio antes de organizar columnas.")
+            }
+            let records = inventory.map { $0.1 }
+            let original = layouts[info.id] ?? journal.snapshots?[info.id]?.survivingLayout(records)
+            var strip = original ?? Strip()
+            if info.current {
+                guard layouts[info.id] != nil, ids.allSatisfy(strip.order.contains),
+                      request.targets.allSatisfy({ journal.original(for: $0) != nil }) else { throw invalid }
+            } else {
+                // Store intent for the next visit. Only the active scan can admit windows into tiling.
+                guard request.targets.allSatisfy({ item in
+                    journal.exceptions?.contains { $0.matches(item) } != true
+                }) else { throw invalid }
+                strip.update(windows: strip.order + ids, focused: strip.current)
+            }
+            let minimums = Dictionary(uniqueKeysWithValues: inventory.map { app, record in
+                (record.id, AppSizeConstraints.minimum(app.bundleIdentifier ?? ""))
+            })
+            guard let next = strip.arranging(edit, box: settings.gaps.box(active.area),
+                                            gap: settings.gaps.spacing, minimums: minimums) else {
+                throw AgentError("invalid_layout", "Comprueba las columnas de origen y los tamaños mínimos.")
+            }
+            let before = journal
+            if journal.snapshots == nil { journal.snapshots = [:] }
+            journal.snapshots?[info.id] = LayoutSnapshot(next, members: records)
+            guard save() else { journal = before; throw AgentError("save_failed", "No se pudo guardar la distribución.") }
+            if !info.current {
+                layouts[info.id] = nil
+                diagramFrames[info.id] = nil
+                return ActionReply("saved_for_visit")
+            }
+            animation.cancel()
+            cache = nil
+            layouts[info.id] = next
+            run(.tile)
+            guard Desktop.currentID() == info.id, let applied = layouts[info.id],
+                  applied.columnInfo == next.columnInfo else {
+                throw AgentError("unconfirmed", "La distribución cambió. Comprueba layout show.")
+            }
+            return ActionReply("applied")
+        }
     }
 }

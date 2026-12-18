@@ -1,4 +1,4 @@
-# NativeColumns 0.37
+# NativeColumns 0.46
 
 Gestor experimental para macOS con un monitor y escritorios de Mission Control. El icono de la barra de menús muestra la distribución y el número del escritorio actual. Haz clic para abrir el centro de control o usa ⌃⌥, para abrir Configuración.
 
@@ -97,6 +97,28 @@ Para investigar por qué una ventana flota, consulta la ventana enfocada o usa s
 En el escritorio activo, `layout show` consulta la app abierta (`source=live`). Para otro escritorio cruza la última distribución guardada con las ventanas que siguen presentes en WindowServer (`source=snapshot`). Solo informa del último foco guardado si esa ventana sigue presente. Si no hay distribución aplicable, devuelve el modo configurado (`source=configuration`). El inventario puede incluir ventanas fuera de las columnas, incluso minimizadas. Si faltan datos de Accesibilidad, la clasificación puede aparecer como pendiente o proceder de la distribución guardada.
 
 Los marcos se expresan en puntos y se identifican por ID de ventana. `windows watch` observa aperturas en el escritorio actual por muestreo cada 150 ms. Sin `--next`, imprime una línea JSON por ventana nueva durante el plazo. Puede omitir ventanas muy breves, compartidas entre escritorios o que no exponen datos de Accesibilidad. Al cambiar de escritorio termina la captura. Si la app aún no está abierta, usa `--bundle` con su identificador.
+
+### Organizar ventanas por CLI
+
+Con NativeColumns abierto, usa los IDs de `windows list`. Por ejemplo, para repartir dos ventanas al 60/40, sustituye 123 y 456 por los IDs reales. La primera queda a la izquierda. La proporción está sujeta a los mínimos de cada aplicación.
+
+```sh
+"$ncwm" layout pair --id 123 --with 456 --width 60
+"$ncwm" layout show
+```
+
+| Acción | Comando |
+|---|---|
+| Enfocar una ventana | `windows focus --id 123` |
+| Separar y reincorporar una ventana | `windows float --id 123` y `windows tile --id 123` |
+| Trasladar del escritorio 10 al 2 | `windows move --space 10 --id 123 --to 2` |
+| Unir a otra columna como pestaña o fila | `layout group --id 123 --with 456 --style tabs` o `rows` |
+| Separar una fila o pestaña | `layout split --id 123 --side left` o `right` |
+| Intercambiar columnas completas | `layout swap --id 123 --with 456` |
+| Ajustar una columna | `layout width --id 123 --width 65` (5–95 o 100 para ancho completo) |
+| Equilibrar todas las columnas y filas | `layout balance` |
+
+El foco y la separación manual se controlan en el escritorio activo. Los traslados y las ediciones de columnas admiten `--space N` como origen. Las columnas requieren tiling. En un escritorio inactivo las ediciones se guardan para la próxima visita (`saved_for_visit`), cuando se validan las ventanas disponibles y sus mínimos. Los traslados se confirman en macOS. Si se recibe `unconfirmed`, consulta el estado antes de repetir la acción.
 
 ## Uso
 
@@ -207,7 +229,75 @@ Implementación propia basada en el comportamiento y las referencias de tamaño 
 
 Para restaurar varios escritorios, pulsa ⌥ ⇧ T en cada uno antes de salir. Las posiciones previas al primer cambio se guardan en `~/Library/Application Support/NativeColumns/frames.json` sin títulos ni contenido. Tras volver a abrir NativeColumns puedes usar ⌥ ⇧ T en un escritorio pendiente. Deben seguir abiertas las mismas ventanas en el mismo Space y proceso. Desminimiza las ventanas que quieras restaurar. Las apps pueden imponer tamaños mínimos o rechazar cambios de marco.
 
+## Navegación para agentes
+
+Con la app 0.44 o posterior abierta y Accesibilidad autorizada, la CLI devuelve JSON. La consulta global no activa ventanas ni cambia de escritorio.
+
+```sh
+ncwm="$HOME/Applications/NativeColumns.app/Contents/MacOS/NativeColumns"
+"$ncwm" overview
+"$ncwm" overview --space 10
+"$ncwm" find Slack
+"$ncwm" focus Slack
+"$ncwm" focus --space 10 --column 3 --tab 1
+"$ncwm" navigate next-tab
+"$ncwm" wait --settled --timeout 4
+```
+
+- `overview` devuelve los escritorios de Mission Control, sus columnas y las ventanas detectadas. `source` distingue el escritorio activo (`live`), una distribución guardada (`snapshot`) y un escritorio sin distribución guardada (`configuration`). `focused` indica el foco actual y `lastFocused` el último guardado. Las apps ocultas, las ventanas minimizadas y las ventanas sin información suficiente de Accesibilidad pueden faltar.
+- `find TEXTO` busca una parte del nombre o del identificador de aplicación sin distinguir mayúsculas. No lee títulos. Admite `--space current` o un número. Cada ventana incluye ID, escritorio, posición en la distribución cuando se conoce y marco en puntos de WindowServer. Las posiciones empiezan en 1.
+- `visibility` distingue `full`, `partial`, `covered`, `offscreen`, `hiddenTab` e `inactiveSpace`. En otro escritorio consulta también `tab` y `selected`. La estimación usa rectángulos, incluidos los de ventanas transparentes. `visiblePoint` es una referencia geométrica interior cuando el gestor está en reposo y la zona está despejada. No garantiza que un clic sea inocuo. Prefiere las acciones de foco y comprueba el contenido antes de interactuar.
+- `focus NOMBRE` exige un nombre o bundle exacto y único. Desambigua con `--space N` o `focus --id ID`. También puedes usar `focus --space N` para ir al escritorio, o `focus --column N` para activar su selección en el escritorio actual. Añade `--row N` o `--tab N` según la distribución. Se comprueban los IDs y la identidad de la ventana antes de activarla.
+- Para cambiar de escritorio debe existir un atajo numerado habilitado en Mission Control con modificador y sin duplicados entre los atajos de escritorio. La CLI envía ese atajo y comprueba el destino. Admite los escritorios 1 a 10. Si falla la confirmación, consulta `overview` antes de repetir. Un cambio de escritorio puede haberse completado aunque falle la activación posterior.
+- `navigate left|right|up|down|first|last|previous|next-tab|previous-tab` parte del foco del escritorio activo. Las pestañas se recorren de forma circular. Las flechas se detienen en el extremo.
+- `focus` y `navigate` esperan al finalizar. `wait --settled` sirve también después de usar atajos. Comprueba que el gestor esté en reposo y que el foco y los marcos físicos estén estables durante al menos 120 ms. Compara las posiciones administradas con sus destinos, incluidos los bordes fuera de pantalla. El plazo de espera es de 1 a 30 segundos, 4 por defecto. Si recibe `settle_timeout`, el agente debe volver a consultar el estado. La estabilidad de las ventanas no garantiza que termine de cargar su contenido.
+
+## Movimiento paralelo experimental
+
+En Ajustes → Apariencia → Movimiento, elige el modo de escritura. También puedes consultar y cambiar el modo con la app abierta.
+
+```sh
+ncwm="$HOME/Applications/NativeColumns.app/Contents/MacOS/NativeColumns"
+"$ncwm" motion show
+"$ncwm" motion parallel
+"$ncwm" motion adaptive
+"$ncwm" motion async
+"$ncwm" motion serial
+```
+
+El modo inicial es `serial`. La preferencia se guarda y se aplica al siguiente desplazamiento. En `parallel`, las posiciones se calculan con el mismo progreso para todas las columnas. Cada proceso recibe sus escrituras en orden y distintos procesos pueden trabajar a la vez. El ciclo espera al más lento antes de continuar. Las aperturas, redistribuciones y cambios de tamaño siguen en serie.
+
+El modo experimental `adaptive` conserva los destinos y da ventaja a la columna que va delante según la dirección del movimiento. Estima la latencia de cada proceso durante la transición y retrasa el inicio de las escrituras siguientes hasta un máximo de 1,25 ms o el 20 % del intervalo previsto, lo que sea menor. El último ciclo no introduce esperas. `adaptiveFrames` es un subconjunto de `parallelFrames`. La preferencia anterior de movimiento paralelo se conserva al actualizar.
+
+En `async` (experimental, desde 0.45), el enlace de pantalla envía como máximo un lote a la vez por proceso, con prioridad de envío para la columna delantera. Si sigue ocupado, omite la propuesta y recalcula la posición en el próximo ciclo. Las demás apps pueden avanzar. Antes de finalizar espera a que terminen los últimos movimientos. Una interrupción puede esperar a que concluyan las escrituras en curso antes de volver a leer los marcos.
+
+Desde 0.46, cuando se desplazan varias ventanas, el progreso compartido de `async` se limita a 112 puntos de avance respecto de las posiciones confirmadas por Accesibilidad. El cálculo reserva un punto para redondeos y se aplica antes de proyectar las columnas en los bordes. Si una app tarda, la animación puede durar más. El límite regula las órdenes de movimiento y no garantiza una distancia física en pantalla. Los clics y Reducir movimiento permiten terminar inmediatamente. `leadLimitedFrames` cuenta los ciclos en los que se restringió el avance y `leadLimited` identifica cada uno.
+
+`asyncFrames` cuenta ciclos asíncronos dentro de `parallelFrames`. `deferredPositions` cuenta propuestas omitidas por proceso ocupado, incluso si se repite el mismo destino final. En modo asíncrono `workMs` mide trabajo del hilo principal. Las llamadas AX se contabilizan al recoger sus resultados, que pueden llegar en un ciclo posterior. Una interrupción entre ciclos puede dejar escrituras fuera del historial. Compara también la duración hasta `settled`, los huecos y los solapamientos.
+
+Para comparar, reinicia la telemetría antes de cada recorrido. `parallelFrames` cuenta los ciclos del modo paralelo, incluidas las omisiones. En `telemetry frames`, `parallel` identifica la estrategia del ciclo aunque solo se mueva una ventana. Las duraciones de varias apps pueden solaparse. Usa `workMs` para medir el coste conjunto.
+
+## Telemetría de movimiento
+
+Con NativeColumns abierto, consulta el historial de animaciones en JSON. El historial nuevo es local y solo vive en memoria. Guarda los últimos 256 ciclos del enlace de pantalla, con tiempos, resultado e identificador de aplicación por escritura de posición o tamaño. No incluye títulos, contenido, coordenadas, pulsaciones ni IDs de ventana. Se vacía al reiniciar la app.
+
+```sh
+ncwm="$HOME/Applications/NativeColumns.app/Contents/MacOS/NativeColumns"
+"$ncwm" telemetry show
+"$ncwm" telemetry frames
+"$ncwm" telemetry reset
+"$ncwm" telemetry sample --seconds 6
+```
+
+- `show` resume la ventana de 256 ciclos. `apps` agrupa por identificador de aplicación las llamadas de Accesibilidad. `writeMs` incluye mediana, percentil 95, máximo y recuento. `totalMs` suma el tiempo de esas llamadas. `failures` cuenta errores al escribir. Solo se miden las escrituras de geometría dentro de la animación.
+- `frames` devuelve los ciclos en orden con su número de transición y las escrituras en el orden planificado. `workMs` mide la preparación y el envío de geometría hasta la última escritura, antes del cambio de foco. `intervalMs` es el intervalo de pantalla previsto y `sincePreviousMs` mide la separación entre ciclos de una misma transición.
+- `skipped` cuenta ciclos omitidos por el motor. `late` cuenta ciclos procesados que terminaron después del plazo previsto. `lateMs` indica el retraso. `missedEstimate` estima intervalos sin convocatoria del enlace de pantalla a partir de sus tiempos objetivo. Puede variar con el refresco adaptativo. Ninguna de estas cifras mide directamente los fotogramas presentados por el monitor.
+- `reset` borra el historial en memoria. El resumen de navegación que se guarda en disco tiene contadores independientes.
+- `sample` mide durante 1–30 segundos (5 por defecto) la separación horizontal entre ventanas de columnas vecinas. Inicia el comando antes de navegar. La CLI consulta WindowServer desde un proceso aparte, con una pausa de 8 ms entre consultas. Usa la ventana seleccionada al inicio de cada columna y solo registra cambios cuando ambas ventanas muestran más de 5 pt. Los índices empiezan en 1. `gapPt` mide el hueco, `absoluteErrorPt` su desviación respecto al margen interior y `overlaps` cuenta muestras con hueco negativo. `overlapDepthPt` mide la penetración en puntos en cada sondeo con solapamiento. `overlapDurationMs` mide episodios desde la primera muestra negativa hasta la siguiente sin cruce, la pérdida de visibilidad o el fin del muestreo. Su precisión depende de la frecuencia de consulta. Un recuento cero indica que no hubo muestras útiles. Puede observar escrituras parciales antes de que macOS presente la imagen. El muestreo añade carga al sistema mientras está activo.
+
 ## Rendimiento de navegación
+
+Cuando una flecha desplaza las columnas desde Mail hacia otra aplicación, Mail conserva el foco de teclado hasta el final del movimiento. Así puede responder a las peticiones de posición antes de actualizar sus controles al perder el foco. Otra flecha toma como referencia el destino pendiente. Un clic cancela la activación pendiente. Con Instantáneo o Reducir movimiento, el cambio de foco es directo.
 
 Al usar ⌥← y ⌥→ se reutilizan durante un máximo de 1.5 segundos las referencias de Accesibilidad y la distribución de las filas. Se comprueban los marcos actuales, la identidad del proceso y la pertenencia al Space. Los cambios de pantalla, permisos o ventanas invalidan la caché. Si falta una fila se recalcula el diseño. La animación conserva el enlace con la pantalla al cambiar de dirección y puede omitir un fotograma intermedio si llega tarde.
 

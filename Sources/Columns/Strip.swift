@@ -32,11 +32,11 @@ public struct Strip: Codable {
     public var order: [UInt32] { columns.flatMap(\.ids) }
     public var visible: [UInt32] { columns.dropFirst(first).prefix(2).flatMap(\.ids) }
 
-    public struct ColumnInfo: Encodable {
-        let ids: [UInt32]
-        let selected: UInt32
+    public struct ColumnInfo: Encodable, Equatable {
+        public let ids: [UInt32]
+        public let selected: UInt32
         let width: CGFloat
-        let full, tabbed: Bool
+        public let full, tabbed: Bool
     }
 
     public var columnInfo: [ColumnInfo] {

@@ -48,4 +48,24 @@ with tempfile.TemporaryDirectory() as folder:
         run(*command, "--space", "0", error="invalid_arguments")
         run(*command, "--space", "1", "--space", "2", error="invalid_arguments")
         run(*command, "--space", "999999", error="space_not_found")
+    for args in [
+        ("layout", "pair", "--id", "1", "--with", "1", "--width", "60"),
+        ("layout", "group", "--id", "1", "--with", "2", "--style", "unknown"),
+        ("layout", "width", "--id", "1", "--width", "99"),
+        ("windows", "move", "--id", "1"),
+        ("windows", "focus", "--id", "1", "--space", "3"),
+        ("layout", "balance", "--id", "1"),
+    ]:
+        run(*args, error="invalid_arguments")
+    run("telemetry", "sample", "--seconds", "0", error="invalid_arguments")
+    run("telemetry", "sample", "--seconds", "31", error="invalid_arguments")
+    run("motion", "parallel", "--extra", error="invalid_arguments")
+    run("motion", "invalid", error="invalid_arguments")
+    for args in [("focus",), ("focus", "--id", "0"), ("focus", "--tab", "1"),
+                 ("focus", "Mail", "--id", "5"), ("focus", "--column", "1", "--row", "1", "--tab", "1"),
+                 ("focus", "--column", "-1"), ("find",), ("find", " "), ("overview", "--titles"),
+                 ("navigate", "unknown"), ("navigate", "left", "again"), ("wait",),
+                 ("wait", "--settled", "--timeout", "0"), ("wait", "--settled", "--timeout", "31")]:
+        run(*args, error="invalid_arguments")
+    run("telemetry", "reset", "--extra", error="invalid_arguments")
     print("Agent CLI checks passed")
