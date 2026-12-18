@@ -1,4 +1,4 @@
 interface:
   display_name: "NativeColumns"
-  short_description: "Configura los escritorios y márgenes de NativeColumns"
-  default_prompt: "Usa $nativecolumns para consultar o cambiar la configuración de mis escritorios."
+  short_description: "Configura y diagnostica NativeColumns en macOS"
+  default_prompt: "Usa $nativecolumns para revisar mis escritorios, el foco y el rendimiento de NativeColumns."

@@ -14,6 +14,9 @@
 
 - Nueva sección Reglas para crear, editar y eliminar reglas desde la ventana enfocada. Permite elegir flotante o columnas y un ancho inicial opcional.
 - Las reglas distinguen ventanas normales, diálogos, solicitudes de Bitwarden en Ardia y fragmentos de título. El panel indica qué criterio se aplicó.
+- Las ventanas que se minimizan u ocultan sucesivamente recuperan su orden, ancho y pestañas al volver por separado.
+- En macOS 27, NativeColumns abre Mission Control y arrastra la miniatura de la ventana al destino. El puntero se mueve durante unos segundos. La distribución guardada se actualiza tras confirmar el traslado.
+- La CLI y la skill incorporan diagnósticos JSON para observar ventanas, medir CPU y memoria, consultar latencias y probar la restauración y el traslado de una ventana temporal.
 
 ## 0.34 · 2026-12-17
 

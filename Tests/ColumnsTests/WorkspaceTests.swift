@@ -163,6 +163,46 @@ private func member(_ id: UInt32, launch: Double = 1) -> SavedWindow {
     #expect(frames[1]?.width == 2536)
 }
 
+@Test(arguments: [false, true])
+func staggeredAbsencesPreserveOrderInEveryReturnSequence(tabbed: Bool) {
+    let sequences: [[UInt32]] = [[1,2], [2,1], [1,2,3], [1,3,2], [2,1,3], [2,3,1], [3,1,2], [3,2,1]]
+    for hidden in sequences {
+        var strip = Strip()
+        let last = UInt32(hidden.count + 1)
+        let all = Array(1...last)
+        strip.update(windows: all, focused: last)
+        if tabbed {
+            _ = strip.navigate(.moveLeft, from: 2)
+            _ = strip.navigate(.toggleTabs, from: 2)
+        }
+        _ = strip.navigate(.fullWidth, from: 2)
+        var scan = SpaceScan()
+        for (step, id) in hidden.enumerated() {
+            let snapshot = LayoutSnapshot(strip, members: strip.order.map { member($0) })
+            let visible = strip.order.filter { $0 != id }
+            for delay in [0.0, 0.21] {
+                _ = scan.shouldWait(space: 4, reference: snapshot, live: visible.map { member($0) },
+                                    excluding: [], now: Double(step) + delay, sameDesktop: true,
+                                    existing: { Set(all) })
+            }
+            strip.update(windows: visible, focused: last)
+        }
+        for restored in sequences where restored.count == hidden.count {
+            var layout = strip
+            var pending = scan
+            for id in restored {
+                let visible = [id] + layout.order
+                pending.reinsert(in: &layout, space: 4, live: visible.map { member($0) }, now: 60)
+                layout.update(windows: visible, focused: id)
+                #expect(layout.order == visible.sorted(), "Hidden \(hidden), restored \(restored), at \(id)")
+            }
+            if tabbed { #expect(layout.tabGroups.first?.ids == [1,2]) }
+            let frames = layout.allFrames(in: screen, minimums: [1:.zero,2:.zero,3:.zero,4:.zero], focus: 2)
+            #expect(frames[2]?.width == 2536)
+        }
+    }
+}
+
 @Test func minimizedAndHiddenWindowsSurviveLongAbsencesAndSpaceChanges() {
     var strip = Strip()
     strip.update(windows: [1,2,3,4], focused: 1)
