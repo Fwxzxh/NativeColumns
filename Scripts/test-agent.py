@@ -61,7 +61,13 @@ with tempfile.TemporaryDirectory() as folder:
     run("telemetry", "sample", "--seconds", "31", error="invalid_arguments")
     run("motion", "parallel", "--extra", error="invalid_arguments")
     run("motion", "invalid", error="invalid_arguments")
-    for args in [("focus",), ("focus", "--id", "0"), ("focus", "--tab", "1"),
+    for args in [("session",), ("session","end","bad"), ("session","begin","extra"),
+                 ("session","run","00000000-0000-0000-0000-000000000000","quit","now"),
+                 ("context", "--limit", "51"), ("context", "--limit", "0"),
+                 ("context", "Mail", "--id", "4"), ("context", "--id", "0"), ("context", "--titles"),
+                 ("ensure-visible",), ("ensure-visible", "--space", "1"),
+                 ("ensure-visible", "--id", "0"), ("ensure-visible", "Mail"),
+                 ("ensure-visible", "--id", "1", "--column", "2"), ("focus",), ("focus", "--id", "0"), ("focus", "--tab", "1"),
                  ("focus", "Mail", "--id", "5"), ("focus", "--column", "1", "--row", "1", "--tab", "1"),
                  ("focus", "--column", "-1"), ("find",), ("find", " "), ("overview", "--titles"),
                  ("navigate", "unknown"), ("navigate", "left", "again"), ("wait",),

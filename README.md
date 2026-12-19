@@ -1,4 +1,4 @@
-# NativeColumns 0.48
+# NativeColumns 0.57
 
 Gestor experimental para macOS con un monitor y escritorios de Mission Control. El icono de la barra de menús muestra la distribución y el número del escritorio actual. Haz clic para abrir el centro de control o usa ⌃⌥, para abrir Configuración.
 
@@ -21,6 +21,84 @@ mkdir -p "$HOME/Applications"
 ditto .build/NativeColumns.app "$HOME/Applications/NativeColumns.app"
 open "$HOME/Applications/NativeColumns.app"
 ```
+
+## Navegador de ventanas y Computer Use
+
+Abre **⌃⌥Espacio** o elige **Navegador de ventanas** en la barra de menús. También puedes usar `navigator show` y `navigator hide` desde la CLI. El panel muestra una instantánea. Pulsa Actualizar si cambió la distribución.
+
+- Escribe el nombre de una app o parte de su identificador de paquete para buscar en todos los escritorios. La búsqueda omite títulos de documentos y páginas.
+- Usa ← y → con la búsqueda vacía, o ⌘1…⌘9 y ⌘0 para explorar los escritorios 1 a 10. La marca inferior indica el escritorio actual. **Ir al escritorio** permite visitarlo incluso si está vacío.
+- Usa ↑ y ↓ o Tab y ⇧Tab para seleccionar una ventana. Intro o un clic la enfoca. Esc cierra el panel. Los cambios de escritorio requieren los atajos correspondientes de Mission Control.
+- Accesibilidad expone `nativecolumns.search`, `nativecolumns.space.N`, `nativecolumns.column.C` (0 para ventanas sin columna), `nativecolumns.window.N.ID` y `nativecolumns.visit`. Al buscar, los grupos son `nativecolumns.results.N`. Las barras de pestañas del escritorio exponen `nativecolumns.tab.ID`. Usa AXPress para los botones. Los números e identificadores pueden cambiar al reordenar escritorios o reabrir ventanas.
+
+## MCP local para agentes
+
+En T3 Code registra un servidor local llamado `nativecolumns` con la ruta absoluta del ejecutable instalado y el argumento `mcp`. Añade `--read-only` para limitarlo a consultas. Si una sesión abierta conserva su catálogo anterior, verifica las herramientas en una sesión nueva. Consulta las [pruebas con el SDK](docs/DEVELOPMENT.md#cliente-mcp-y-t3-code-desde-053).
+
+Desde la versión 0.53 los clientes compatibles reciben también `structuredContent`. Para `overview` lee `spaces`, para `find` lee `windows` y para las demás herramientas lee el objeto de estado directamente.
+
+El ejecutable de la aplicación ofrece un servidor por entrada y salida estándar. Requiere el gestor abierto y autorizado en Accesibilidad. Configuración de ejemplo para clientes que usan `mcpServers` (sustituye USUARIO por tu cuenta local).
+
+```json
+{
+  "mcpServers": {
+    "nativecolumns": {
+      "command": "/Users/USUARIO/Applications/NativeColumns.app/Contents/MacOS/NativeColumns",
+      "args": ["mcp", "--read-only"]
+    }
+  }
+}
+```
+
+El modo de solo lectura ofrece `context`, `overview` (opcionalmente `space`), `find` (`query`, opcionalmente `space`) y `wait_settled` (`timeout` de 1 a 30 segundos). Comparte con el cliente nombres de apps, identificadores, geometría y distribución. Quita `--read-only` solo si el agente puede cambiar el foco y el escritorio. Se añaden `ensure_visible` y `focus` (`id` y opcionalmente `space`), `visit_space` (`space`) y `navigate` (`direction`). Ningún modo ofrece ejecución arbitraria de comandos ni edición de reglas.
+
+### Medir la búsqueda de ventanas desde 0.57
+
+Con el gestor abierto, ejecuta `uv run Scripts/benchmark-agents.py Slack Discord --tokens`. Puedes sustituir los nombres por otras apps abiertas. Usa `--ax` para comparar Accesibilidad con MCP cuando el Mac esté desbloqueado. El modo predeterminado consulta WindowServer. La prueba es de solo lectura y muestra estadísticas agregadas. Consulta la [metodología](docs/DEVELOPMENT.md#medir-la-búsqueda-de-ventanas).
+
+### Sesiones de agente desde 0.56
+
+Para una tarea temporal que requiera cambiar el foco, llama a `session_begin {}` y conserva el UUID de `session`. Inclúyelo en cada llamada de navegación (`focus`, `ensure_visible`, `visit_space` o `navigate`). Las consultas de lectura funcionan igual que antes. Al finalizar, llama a `session_end {"session":"UUID"}` incluso si falló la tarea. Si quieres dejar el foco donde está, usa `session_cancel {"session":"UUID"}`. Las tres herramientas requieren modo de navegación.
+
+Ejemplo equivalente en la CLI con un escritorio que tenga al menos dos columnas y una columna a la derecha.
+
+```sh
+ncwm="$HOME/Applications/NativeColumns.app/Contents/MacOS/NativeColumns"
+session=$("$ncwm" session begin | python3 -c 'import json,sys; print(json.load(sys.stdin)["session"])') || exit 1
+"$ncwm" session run "$session" navigate right
+"$ncwm" session end "$session"
+```
+
+El gestor conserva en memoria la identidad de la ventana enfocada al inicio, incluido el escritorio nativo y el proceso. En una columna de pestañas, enfocar esa ventana recupera la pestaña original. Solo restaura ese destino. Los cambios en otras columnas, documentos, pestañas internas de una app o tamaños quedan fuera de la sesión.
+
+- `restored` confirma el regreso. `unchanged` indica que el origen seguía activo.
+- `skipped` incluye un motivo, por ejemplo `session_interrupted` u `origin_unavailable`. Respeta el foco actual y evita reintentos automáticos. Una operación interrumpida tras cambiar de escritorio puede haber modificado el foco parcialmente.
+- La sesión compara el foco con el último destino confirmado y comprueba contadores de teclas, pulsaciones del ratón y desplazamiento. No almacena texto, teclas ni coordenadas del cursor. La detección es conservadora y algunas entradas automatizadas también pueden interrumpir la sesión.
+- El UUID caduca a los 15 minutos o al reiniciar el gestor. Cerrar una sesión consume el UUID aunque se omita el regreso. Una desconexión del agente no provoca cambios automáticos de foco.
+
+### Contexto compacto desde 0.55
+
+Empieza con `context` para localizar ventanas sin cambiar el foco. Está disponible en modo de solo lectura. Las consultas de apps aceptan hasta 16 fragmentos de nombre o identificador de paquete, sin distinguir mayúsculas. Basta una coincidencia. Un ID y una lista de apps son alternativas excluyentes.
+
+| Objetivo | Argumentos de MCP para `context` | CLI |
+|---|---|---|
+| Resumir el escritorio actual | `{}` | `context` |
+| Consultar el escritorio 10 | `{"space":10}` | `context --space 10` |
+| Buscar varias apps en todos los escritorios | `{"apps":["Slack","Mail"]}` | `context Slack Mail` |
+| Limitar resultados en un escritorio | `{"apps":["T3 Code"],"space":4,"limit":2}` | `context "T3 Code" --space 4 --limit 2` |
+| Localizar un ID | `{"id":123}` | `context --id 123` |
+
+Sin filtros de app o ID la consulta se limita al escritorio actual, salvo que indiques otro con `space`. La respuesta contiene `currentSpace`, `total`, `truncated` y `windows`. Devuelve hasta 8 coincidencias por defecto, ajustables entre 1 y 50. Prioriza la ventana con foco, las visibles y el resto del escritorio activo antes que las de otros escritorios. Si `truncated` es verdadero, concreta el escritorio o la app, o aumenta el límite antes de descartar coincidencias. Una lista vacía es válida.
+
+Cada ventana incluye ID, app, escritorio, foco y visibilidad, además de columna, fila o pestaña cuando corresponde. En otros escritorios, la organización puede provenir de una instantánea. Usa `overview` cuando necesites toda la geometría y `ensure_visible` para preparar una interacción autorizada.
+
+### Preparar una ventana para Computer Use
+
+Busca con `find {"query":"Slack"}`. Con el ID y el escritorio de la coincidencia elegida, llama a `ensure_visible {"id":123,"space":10}`. La CLI equivalente es `ensure-visible --id 123 --space 10`. El escritorio es opcional y restringe la búsqueda. Un ID ambiguo requiere especificarlo.
+
+La operación puede cambiar el escritorio, la columna o la pestaña activa. Espera a que el foco y la geometría se estabilicen, vuelve a leer el orden de las ventanas y verifica el punto mediante Accesibilidad. Devuelve `status: ready`, el ID, el escritorio, la app, el paquete, el marco, `visibility` y `visiblePoint` en puntos globales de macOS. Admite visibilidad parcial. El punto confirma que una zona pertenece a la ventana en ese instante. Identifica el control deseado antes de interactuar. El comando no hace clic ni garantiza que la aplicación haya terminado de cargar.
+
+Si recibes `window_not_visible` o `point_unconfirmed`, comprueba si hay un panel encima y vuelve a consultar el estado. Un fallo puede ocurrir después de cambiar el foco. No reutilices coordenadas anteriores. Para clientes que solo necesitan el foco sigue disponible `focus`.
 
 ## Centro de control
 

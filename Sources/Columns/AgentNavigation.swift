@@ -36,7 +36,7 @@ extension Strip {
     }
 }
 
-public enum WindowExposure: String, Encodable {
+public enum WindowExposure: String, Codable, Sendable {
     case full, partial, offscreen, hiddenTab, inactiveSpace, covered
 
     public static func measure(frame: CGRect, area: CGRect, active: Bool, hidden: Bool,

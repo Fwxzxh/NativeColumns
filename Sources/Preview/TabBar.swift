@@ -38,6 +38,7 @@ private struct TabRow: View {
                             }.contentShape(Rectangle())
                         }
                         .buttonStyle(.plain).id(item.id).help(item.name)
+                        .accessibilityIdentifier("nativecolumns.tab.\(item.id)")
                         .accessibilityLabel(item.name).accessibilityAddTraits(selected ? .isSelected : [])
                         .onHover { over in hover = over ? item.id : (hover == item.id ? nil : hover) }
                     }

@@ -122,11 +122,11 @@ final class OutlinePanel: NSPanel {
         isReleasedWhenClosed = false
         animationBehavior = .none
         collectionBehavior = [.transient, .ignoresCycle, .moveToActiveSpace]
-        level = .floating
+        level = .normal
         contentView = outline
     }
 
-    func draw(_ rect: CGRect, id: UInt32, owner: pid_t, preferences: Preferences) {
+    func draw(_ rect: CGRect, id: UInt32, owner: pid_t, windowAbove: UInt32?, preferences: Preferences) {
         let width = CGFloat(preferences.thickness)
         let gap = CGFloat(preferences.borderGap)
         guard let screen = NSScreen.screens.first, preferences.outline,
@@ -162,6 +162,10 @@ final class OutlinePanel: NSPanel {
         if let effect {
             outline.animate(effect, style: preferences.motionStyle, accent: preferences.accent.color)
         }
-        if !isVisible { orderFrontRegardless() }
+        // Keep PiP and dialogs above the ring, including normal-level overlays.
+        // Recheck when the app raises its window even if focus hasn't changed.
+        if !isVisible || windowAbove != UInt32(exactly: windowNumber) {
+            order(.above, relativeTo: Int(id))
+        }
     }
 }

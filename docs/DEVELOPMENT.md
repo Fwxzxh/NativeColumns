@@ -76,3 +76,59 @@ Con la sesión desbloqueada, instala una compilación firmada según [SIGNING.md
 3. Recorre las tres columnas en ambos sentidos. Comprueba `wait --settled` tras una inversión de dirección y durante una transferencia de foco desde Mail. Verifica que el foco real, la selección y las posiciones coincidan al terminar.
 4. Alterna los modos en orden paralelo, adaptativo, adaptativo, paralelo. Reinicia la telemetría antes de cada recorrido e inicia `telemetry sample --seconds 10` en otra terminal. Mantén el mismo orden, intervalos y selección de pestañas. Registra las muestras útiles, episodios, profundidad y duración de solapamientos junto con `workMs`, errores de escritura y proporción de ciclos tardíos. No compares únicamente recuentos brutos ni interpretes los sondeos como fotogramas presentados.
 5. Restaura el modo de escritura, las pestañas y el foco originales. Comprueba el escritorio activo y el orden de las columnas.
+
+## Pruebas de Computer Use y MCP
+
+Ejecuta con la aplicación firmada abierta, el navegador cerrado y el escritorio estable.
+
+```sh
+ncwm="$HOME/Applications/NativeColumns.app/Contents/MacOS/NativeColumns"
+python3 Scripts/check-mcp.py "$ncwm"
+swift Scripts/check-navigator.swift
+```
+
+La primera prueba valida la negociación, los permisos y las respuestas de ambos modos sin ejecutar cambios de foco. Informa la mediana y el máximo de diez lecturas de todos los escritorios. Para comparar versiones conserva el mismo conjunto de ventanas y aplicaciones.
+
+La segunda necesita Accesibilidad para el proceso de prueba. Abre el panel, revisa el foco del buscador y los roles AX, previsualiza otro escritorio con AXPress si hay varios, cierra el panel y comprueba que el escritorio y la ventana con foco se conservaron.
+
+### Cliente MCP y T3 Code desde 0.53
+
+Con la aplicación instalada y abierta, el SDK de Python comprueba la negociación del protocolo, las once herramientas anunciadas, la consulta de escritorios y la búsqueda de la ventana activa. Compara los bytes de JSON compacto para todos los escritorios, el escritorio actual y `context`. La comparación excluye el envoltorio MCP y no mide tokens. El script incluye la versión del SDK y se ejecuta con uv.
+
+```sh
+ncwm="$HOME/Applications/NativeColumns.app/Contents/MacOS/NativeColumns"
+uv run Scripts/check-mcp-client.py "$ncwm"
+uv run Scripts/check-mcp-client.py "$ncwm" --navigate
+```
+
+La segunda variante necesita una ventana enfocada dentro de un mosaico con al menos dos columnas. Visita el escritorio actual, enfoca una columna vecina y vuelve al ID original si el foco continúa en la vecina. Compara las columnas y el foco al terminar. Verifica también que `ensure_visible` devuelve un punto en la ventana original. Puede modificar el historial de foco. La latencia impresa mide cada llamada desde el cliente local.
+
+Para comprobar el registro en T3 Code, usa una sesión que muestre las herramientas de NativeColumns. Pide al agente que invoque directamente `overview`, localice la ventana activa mediante `find` y contraste su ID con `wait_settled`. El script anterior prueba el proceso por stdio independientemente del catálogo de herramientas del agente.
+
+### Sesiones de navegación
+
+Con dos columnas o una columna con varias pestañas, ejecuta `python3 Scripts/check-sessions.py "$ncwm"`. La prueba cambia el foco temporalmente. Una sesión observa un cambio de foco de otra, comprueba que no puede revertirlo y verifica el uso único del UUID. La segunda sesión recupera el origen. Al terminar se compara la distribución completa del escritorio. Evita usar el teclado o el ratón durante la prueba. La opción `--navigate` del cliente MCP también cubre inicio, cancelación y restauración.
+
+Para verificar Mission Control, pasa como segundo argumento el número de otro escritorio con un atajo activo, por ejemplo `python3 Scripts/check-sessions.py "$ncwm" 10` desde el escritorio 4. Debe volver al origen sin confundir la pulsación sintética del atajo con actividad adicional.
+
+### Orden del borde de foco
+
+Ejecuta `NC_TEST_WINDOW_ORDER=1 swift test --filter focusOutlineStaysBelowOverlays` en una sesión con WindowServer. La prueba crea paneles temporales sin activarlos y comprueba el orden del borde respecto de un diálogo normal y un panel flotante al alternar las ventanas de destino, redibujar el mismo borde y volver a mostrarlo.
+
+### Medir la búsqueda de ventanas
+
+Requiere Swift, uv y una copia de NativeColumns 0.55 o posterior en ejecución con permiso de Accesibilidad. Selecciona entre 1 y 16 nombres de apps o fragmentos de identificador. Para comparar varias ejecuciones mantén estables las ventanas y el estado de bloqueo del Mac.
+
+```sh
+uv run Scripts/benchmark-agents.py Slack Discord --tokens
+uv run Scripts/benchmark-agents.py Slack Discord --ax --runs 10 --tokens
+```
+
+La primera variante consulta WindowServer directamente. Puede incluir ventanas auxiliares y minimizadas. La segunda consulta las ventanas de Accesibilidad y requiere una sesión desbloqueada y permiso para el proceso de Swift. Ambas mantienen el gestor en marcha para que las tres estrategias observen la misma distribución. La consulta nativa no consume datos del gestor. El cliente MCP inicia el ejecutable instalado con `mcp --read-only`. Usa `--binary RUTA` para elegir otra copia.
+
+La tarea consiste en enumerar los IDs candidatos de las apps indicadas. El adaptador de macOS admite una consulta por lote. MCP permite una consulta `find` por nombre o una consulta `context` por lote. Una ronda de calentamiento precede a cinco rondas medidas, con rotación del orden inicial. Se excluyen el arranque del intérprete y la negociación MCP. El proceso termina con error si cambia el conjunto de IDs de una estrategia, la lista queda truncada, no hay coincidencias en MCP o los dos métodos MCP discrepan.
+
+- `ms` mide el tiempo de la consulta completa desde el cliente. `calls` cuenta solicitudes al adaptador o al servidor, no llamadas internas de macOS.
+- `bytes` mide JSON compacto en UTF-8. `--tokens` cuenta ese mismo JSON con o200k_base, localmente. La primera ejecución puede descargar el vocabulario. Se excluyen las instrucciones del modelo, los esquemas, la envoltura RPC y copias duplicadas de la misma respuesta.
+- `onlyHere` y `missingVsContext` cuentan diferencias de IDs con respecto a `context`. Una diferencia indica que los resultados tienen distinta cobertura. El recuento no determina qué IDs son correctos.
+- No se guardan títulos ni contenido de ventanas. Las estrategias no toman capturas, no cambian el foco ni interactúan con los controles. Esta medición evalúa descubrimiento de ventanas, no una tarea visual completa ni el coste facturado por un agente.

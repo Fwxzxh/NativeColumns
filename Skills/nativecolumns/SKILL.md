@@ -149,3 +149,21 @@ Desde 0.46, `motion async` limita el avance a 112 puntos lógicos respecto de la
 Usa `"$ncwm" zorder show --app Ardia` o inicia `"$ncwm" zorder watch --bundle com.ardia.browser --seconds 60` antes de reproducir el problema. Recibirás JSON al terminar. En `observations`, el primer elemento de `order.windows` está delante. `passkeySize` es una pista por tamaño y `coveredBy` indica cobertura geométrica dentro de la misma app. Cruza los IDs y tiempos con `manager.events`, en especial `classify` y `AXRaise`. Comprueba `manager.status` y ambos contadores `dropped`. La captura también funciona con el gestor cerrado. No atribuyas un cambio a otra app por ausencia de eventos. No inicies autenticaciones ni solicites credenciales para diagnosticar.
 
 Desde 0.48, ante una passkey oculta en Ardia, consulta primero `"$ncwm" zorder auto show`. Las tres últimas capturas viven en memoria hasta reiniciar. Distingue la coincidencia geométrica (`size`) de la clasificación (`classification`). Compara el orden con `manager`, que incluye eventos de hasta tres segundos antes del disparo. Sin `end` la captura sigue activa. `focus=unavailable` no demuestra que la app estuviera inactiva. `zorder auto clear` borra las capturas y `off` también desactiva la función. Usa `on` para volver a activarla.
+
+## Computer Use y MCP desde 0.52
+
+Si el cliente ya dispone del servidor local NativeColumns, usa `overview`, `find` y `wait_settled`. Para cambios solicitados usa `focus` con el ID actual y el número de escritorio, `visit_space` o `navigate`. El servidor se inicia con `"$ncwm" mcp --read-only` para consultas o con `"$ncwm" mcp` para permitir navegación. Respeta las restricciones del cliente.
+
+Para interacción visual abre `"$ncwm" navigator show` (⌃⌥Espacio). Busca con `nativecolumns.search` o selecciona `nativecolumns.space.N` y localiza `nativecolumns.window.N.ID` en el grupo `nativecolumns.column.C`. AXPress en el botón de ventana cambia el foco. Seleccionar el escritorio solo cambia la vista previa. Para visitarlo usa `nativecolumns.visit`. Cierra con Esc o `"$ncwm" navigator hide` y vuelve a consultar la geometría antes de hacer clic. Evita deducir el destino por coordenadas si está fuera de pantalla, cubierto o en una pestaña oculta.
+
+### Preparar una interacción desde 0.54
+
+Cuando la tarea requiera interactuar con una ventana concreta, usa `find` para resolver el ID y el escritorio y luego `ensure_visible` con `id` y `space` o `"$ncwm" ensure-visible --id ID --space N`. Puede cambiar el foco. Con `status=ready`, identifica el control mediante AX o una captura actualizada. `visiblePoint` comprueba exposición y puede caer sobre un control con efectos. No hagas clic a ciegas. Con visibilidad parcial verifica el control individual. Ante error o cambio de distribución descarta las coordenadas. Si el servidor es de solo lectura, respeta ese límite.
+
+### Contexto compacto desde 0.55
+
+Para ubicar ventanas empieza por `context` sin argumentos en el escritorio actual o con `{"apps":["Slack","Mail"]}` para buscar varias apps en todos los escritorios. En la CLI usa `"$ncwm" context Slack Mail`. Puedes restringir por `space` o buscar por `id` en lugar de apps. Si `truncated` es verdadero, acota la consulta o sube `limit` de 8 hasta 50 antes de asumir que falta una ventana. Usa `overview` para geometría completa. La consulta es de solo lectura.
+
+### Sesiones desde 0.56
+
+Si una tarea temporal requiere cambiar de foco, usa `session_begin` y pasa el UUID devuelto en `session` con cada `focus`, `ensure_visible`, `navigate` y `visit_space`. Finaliza con `session_end` en un bloque de limpieza o `session_cancel` si el usuario quiere conservar el destino. CLI equivalente: `session begin`, `session run UUID navigate right`, `session end UUID` o `session cancel UUID`. La sesión dura hasta 15 minutos. Si detectas `session_interrupted`, `session_expired` o `skipped`, respeta el foco del usuario. No reintentes la navegación sin sesión. La restauración cubre la ventana y pestaña de NativeColumns originales, no otros cambios de distribución.

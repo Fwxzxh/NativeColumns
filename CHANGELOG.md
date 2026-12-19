@@ -1,5 +1,43 @@
 # Historial de NativeColumns
 
+## 0.57 · 2026-12-19
+
+- Prueba de búsqueda de ventanas por WindowServer, Accesibilidad y MCP. Compara los identificadores, la latencia, las consultas y el tamaño de las respuestas.
+- El borde de foco se coloca inmediatamente encima de su ventana para que los vídeos PiP y los diálogos superpuestos puedan cubrirlo.
+
+## 0.56 · 2026-12-18
+
+- Sesiones opcionales de CLI y MCP para recuperar el escritorio, la ventana y la pestaña originales al terminar una tarea. La navegación comprueba cambios de foco y actividad de entrada antes de continuar.
+
+## 0.55 · 2026-12-18
+
+- `context` en CLI y MCP resume el escritorio actual y busca varias apps en una sola consulta de solo lectura. Incluye límites y recuento de coincidencias sin títulos ni geometría.
+
+## 0.54 · 2026-12-18
+
+- `ensure_visible` en MCP y `ensure-visible` en la CLI verifican foco, estabilidad y un punto visible mediante Accesibilidad. Disponibles en modo de navegación.
+
+## 0.53 · 2026-12-18
+
+- Integración con T3 Code y prueba de navegación con el SDK de MCP.
+- Respuestas estructuradas para clientes compatibles, conservando el JSON de texto.
+
+## 0.52 · 2026-12-18
+
+- Pruebas de integración del servidor local, latencia de consultas y navegación por Accesibilidad.
+
+## 0.51 · 2026-12-18
+
+- Servidor MCP local por stdio con seis herramientas y modo de solo lectura.
+
+## 0.50 · 2026-12-18
+
+- Identificadores de Accesibilidad para escritorios, columnas, ventanas, pestañas y búsqueda.
+
+## 0.49 · 2026-12-18
+
+- Navegador de ventanas con ⌃⌥Espacio, búsqueda global y activación desde la CLI o el menú.
+
 ## 0.48 · 2026-12-18
 
 - El diagnóstico consulta el foco de Accesibilidad en cada muestra para seguir los cambios de aplicación durante capturas largas.

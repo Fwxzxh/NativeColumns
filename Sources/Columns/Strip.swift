@@ -4,7 +4,7 @@ public enum Command: UInt32, CaseIterable, Sendable {
     case tile = 1, left, right, swapLeft, swapRight, restore, quit, settings
     case up, down, swapUp, swapDown, groupLeft, groupRight, previous, firstColumn, lastColumn
     case smaller, larger, shrink, grow, balance, fullWidth, shorter, taller, resetHeight
-    case moveLeft, moveRight, toggleLayout, toggleFloating, toggleTabs
+    case moveLeft, moveRight, toggleLayout, toggleFloating, toggleTabs, navigator
 }
 
 public struct Strip: Codable {

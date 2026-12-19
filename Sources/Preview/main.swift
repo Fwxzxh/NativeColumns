@@ -1,6 +1,12 @@
 import AppKit
 import Columns
 
+let startup = Array(CommandLine.arguments.dropFirst())
+if startup == ["mcp"] || startup == ["mcp", "--read-only"] {
+    var server = AgentServer(readOnly: startup.count == 2)
+    server.run()
+}
+
 let debugging = CommandLine.arguments.dropFirst().first == "--debug"
 let diagnostic = debugging ? DiagnosticCommand(Array(CommandLine.arguments.dropFirst(2))) : nil
 if debugging && diagnostic == nil {

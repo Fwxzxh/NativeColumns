@@ -19,6 +19,7 @@ struct WindowAction: Codable, Sendable {
     let current: Bool
     let operation: Operation
     let targets: [SavedWindow]
+    var sessionInput: SessionInput? = nil
 }
 
 struct ActionReply: Codable, Sendable {
@@ -50,6 +51,15 @@ struct ActionReply: Codable, Sendable {
             let reply: Data? = MainActor.assumeIsolated {
                 guard let handler = ActionPort.handler else { return nil }
                 do {
+                    if message == 7 {
+                        let request = try JSONDecoder().decode(AgentSession.Request.self, from: data)
+                        return try JSONEncoder().encode(AgentSession.handle(request))
+                    }
+                    if message == 6 {
+                        let show = try JSONDecoder().decode(Bool.self, from: data)
+                        if show { Navigator.shared.showPanel() } else { Navigator.dismissIfOpen() }
+                        return try JSONEncoder().encode(["visible": Navigator.shared.isVisible])
+                    }
                     if message == 5 {
                         let query = try JSONDecoder().decode(AutoQuery.self, from: data)
                         return try JSONEncoder().encode(PasskeyCapture.shared.handle(query))
@@ -89,6 +99,22 @@ struct ActionReply: Codable, Sendable {
                 throw CocoaError(.fileWriteUnknown)
             }
         } catch { NSLog("NativeColumns: no se pudo iniciar el control local.") }
+    }
+
+    static func session(_ request: AgentSession.Request) throws -> AgentSession {
+        let data = try exchange(7, data: JSONEncoder().encode(request))
+        if let failure = try? JSONDecoder().decode(ActionReply.self, from: data), let code = failure.error {
+            throw AgentError(code, failure.message ?? code)
+        }
+        return try JSONDecoder().decode(AgentSession.self, from: data)
+    }
+
+    static func navigator(_ show: Bool) throws -> [String: Bool] {
+        let data = try exchange(6, data: JSONEncoder().encode(show))
+        guard let response = try? JSONDecoder().decode([String: Bool].self, from: data) else {
+            throw AgentError("navigator_unavailable", "Abre NativeColumns 0.49 o posterior.")
+        }
+        return response
     }
 
     static func automatic(_ query: AutoQuery) throws -> AutoReport {

@@ -29,6 +29,8 @@ struct AgentOptions {
 @MainActor enum AgentCLI {
     static let help = actionHelp + navigationHelp + [
         "zorder auto show|clear|on|off",
+        "session begin", "session run UUID focus|ensure-visible|navigate ...", "session end|cancel UUID",
+        "navigator show|hide", "mcp [--read-only]",
         "zorder show (--app NAME|--bundle ID)", "zorder watch (--app NAME|--bundle ID) [--seconds 1..300]",
         "motion show|serial|parallel|adaptive|async",
         "telemetry show|frames|reset", "telemetry sample [--seconds 1..30]",
@@ -75,12 +77,20 @@ struct AgentOptions {
 
     static func run(_ args: [String]) -> Never {
         do {
-            if let group = args.first, ["overview","find","focus","navigate","wait"].contains(group) {
+            if args.count == 2, args.first == "--navigator-index", let panel = UInt32(args[1]) {
+                try emit(index(nil, ignoringPanel: panel).reports)
+                exit(0)
+            }
+            if args.first == "session" { try sessionCommand(args); exit(0) }
+            if let group = args.first, ["context","overview","find","focus","ensure-visible","navigate","wait"].contains(group) {
                 try navigation(args)
                 exit(0)
             }
             let command = args.prefix(2).joined(separator: " ")
             switch command {
+            case "navigator show", "navigator hide":
+                guard args.count == 2 else { throw AgentError.usage }
+                try emit(ActionPort.navigator(args[1] == "show"))
             case "zorder auto":
                 guard args.count == 3, let query = AutoQuery(rawValue: args[2]) else { throw AgentError.usage }
                 try emit(ActionPort.automatic(query))

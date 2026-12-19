@@ -142,6 +142,18 @@ struct Window {
         return error == 0 && id != 0 ? .window(id) : .unavailable
     }
 
+    static func windowAtPoint(_ point: CGPoint) -> UInt32? {
+        guard let number = readWindowID else { return nil }
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, 0.3)
+        var element: AXUIElement?
+        guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &element) == .success,
+              let element else { return nil }
+        var id: UInt32 = 0
+        guard number(element, &id) == 0, id != 0 else { return nil }
+        return id
+    }
+
     static func focusedID() -> UInt32? {
         if case let .window(id) = focusReading() { return id }
         return nil

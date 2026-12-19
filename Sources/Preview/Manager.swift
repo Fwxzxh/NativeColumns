@@ -318,6 +318,7 @@ final class Manager: NSObject, NSApplicationDelegate {
         firstWindowWork?.cancel()
         returnWork?.cancel()
         let entering = notification.name == NSWorkspace.activeSpaceDidChangeNotification
+        if entering { Navigator.dismissIfOpen() }
         let began = ProcessInfo.processInfo.systemUptime
         spaceSync?.cancel()
         scanRetry?.cancel()
@@ -621,6 +622,7 @@ final class Manager: NSObject, NSApplicationDelegate {
     }
 
     private func run(_ command: Command?, retry: Int = 0, eventTime: Double? = nil, fading: UInt32? = nil, floatingTarget: SavedWindow? = nil) {
+        if command == .navigator { Navigator.shared.toggle(); return }
         if command == .settings {
             monitor.togglePanel()
             return
@@ -1171,6 +1173,7 @@ extension Manager {
         case let .focus(id):
             guard info.current, let (app, record) = inventory.first(where: { $0.1.id == id }),
                   let ax = Window.elements(record.pid)[id] else { throw invalid }
+            if let input = request.sessionInput, input != .current() { throw AgentSession.interrupted }
             activateWindow(Window(app: app, ax: ax, record: record), reason: "cli")
             return ActionReply("requested")
         case let .floating(id, desired):

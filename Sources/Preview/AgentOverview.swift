@@ -33,15 +33,16 @@ extension AgentCLI {
     }
 
     struct Index {
+        let currentSpace: Int
         let reports: [Overview]
         let records: [UInt32: SavedWindow]
         let state: LayoutState
     }
 
-    static func index(_ requested: SpaceInfo?) throws -> Index {
+    static func index(_ requested: SpaceInfo?, ignoringPanel: UInt32? = nil, filter: ContextFilter? = nil) throws -> Index {
         guard AXIsProcessTrusted() else { throw AgentError("accessibility_required", "Falta Accesibilidad.") }
         let spaces = SpaceInfo.list()
-        guard let active = Desktop.current(), spaces.contains(where: { $0.current && $0.id == active.id }),
+        guard let active = Desktop.current(), let current = spaces.first(where: { $0.current && $0.id == active.id }),
               requested.map(spaces.contains) ?? true else { throw AgentError.changed }
         let state = try LayoutPort.current()
         guard state.space == active.id else { throw AgentError.changed }
@@ -51,7 +52,7 @@ extension AgentCLI {
         guard let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0)
                 as? [[String: Any]] else { throw AgentError.changed }
         let stack: [(UInt32, CGRect)] = rows.compactMap { row in
-            guard let id = row["kCGWindowNumber"] as? UInt32, id != state.outlineID,
+            guard let id = row["kCGWindowNumber"] as? UInt32, id != state.outlineID, id != ignoringPanel,
                   let bounds = row["kCGWindowBounds"] as? NSDictionary,
                   let frame = CGRect(dictionaryRepresentation: bounds) else { return nil }
             return (id, frame)
@@ -69,6 +70,9 @@ extension AgentCLI {
             var windows = [Entry]()
             for (app, record) in inventory {
                 let id = record.id
+                // Filter before AX lookups, keeping all inventory and blockers for layout accuracy.
+                if let filter, !filter.matches(id: id, app: app.localizedName ?? "",
+                                               bundle: app.bundleIdentifier ?? "") { continue }
                 let z = stack.firstIndex { $0.0 == id }
                 if space.current && z == nil { continue }
                 let column = columns.firstIndex { $0.ids.contains(id) }
@@ -87,7 +91,7 @@ extension AgentCLI {
                 let blockers = z.map { stack.prefix($0).map { $0.1 } } ?? []
                 let (visibility, point) = WindowExposure.measure(frame: f, area: desktop.area,
                     active: space.current, hidden: hidden, blockers: blockers)
-                let ready = state.animating == false && state.busy == false && z.map { stack[$0].1 == f } == true
+                let ready = ignoringPanel == nil && state.animating == false && state.busy == false && z.map { stack[$0].1 == f } == true
                 windows.append(Entry(spaceNumber: space.number, id: id, app: app.localizedName ?? "",
                     bundle: app.bundleIdentifier ?? "", focused: space.current && focus == id,
                     column: column.map { $0 + 1 }, tab: tabbed ? position : nil, row: tabbed ? nil : position,
@@ -107,6 +111,6 @@ extension AgentCLI {
                 columns: columns, windows: windows))
         }
         guard spaces == SpaceInfo.list() else { throw AgentError.changed }
-        return Index(reports: reports, records: records, state: state)
+        return Index(currentSpace: current.number, reports: reports, records: records, state: state)
     }
 }

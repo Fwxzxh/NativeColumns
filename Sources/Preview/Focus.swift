@@ -98,7 +98,7 @@ final class FocusMonitor: NSObject {
             case .settings: self.show()
             case .focus(let item): self.jump?(item)
             case .command(let command):
-                if command != .quit {
+                if command != .quit && command != .navigator {
                     guard let desktop, Desktop.currentID() == desktop.id,
                           command == .toggleLayout || Window.focusedID() == focus else { NSSound.beep(); return }
                 }
@@ -297,7 +297,7 @@ final class FocusMonitor: NSObject {
         // WindowServer returns visible windows front to back, even without AX.
         let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0)
             as? [[String: Any]] ?? []
-        for row in rows {
+        for (index, row) in rows.enumerated() {
             guard row["kCGWindowOwnerPID"] as? pid_t == owner,
                   let layer = row["kCGWindowLayer"] as? Int, id != 0 || layer == 0,
                   id == 0 || row["kCGWindowNumber"] as? UInt32 == id,
@@ -327,7 +327,8 @@ final class FocusMonitor: NSObject {
                 return row["kCGWindowNumber"] as? UInt32
             })
             if trusted, id != 0, strip?.showsFocusBorder(for: id, mode: result.mode, onScreen: visible) == true {
-                border.draw(frame, id: id, owner: owner, preferences: preferences)
+                let above = index > 0 ? rows[index - 1]["kCGWindowNumber"] as? UInt32 : nil
+                border.draw(frame, id: id, owner: owner, windowAbove: above, preferences: preferences)
             } else {
                 border.orderOut(nil)
             }

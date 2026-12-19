@@ -188,6 +188,7 @@ struct ControlView: View {
                     }
                 }
             }
+            action("Navegador de ventanas", "rectangle.grid.3x2", "⌃ ⌥ Espacio", .navigator)
             Divider()
             HStack {
                 Button {

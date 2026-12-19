@@ -18,6 +18,7 @@ struct Shortcut {
         Shortcut(.tile, kVK_ANSI_T),
         Shortcut(.toggleLayout, kVK_ANSI_L, shift: true),
         Shortcut(.restore, kVK_ANSI_T, shift: true),
+        Shortcut(.navigator, kVK_Space, control: true),
         Shortcut(.settings, kVK_ANSI_Comma, control: true),
         Shortcut(.quit, kVK_ANSI_Q, control: true)
     ]
@@ -59,6 +60,7 @@ extension Shortcut {
         case .toggleLayout: "Alternar tiling y flotante"
         case .toggleFloating: "Alternar ventana flotante"
         case .quit: "Salir de NativeColumns"
+        case .navigator: "Navegador de ventanas"
         case .settings: "Mostrar u ocultar ajustes"
         case .left: "Columna izquierda"
         case .right: "Columna derecha"
