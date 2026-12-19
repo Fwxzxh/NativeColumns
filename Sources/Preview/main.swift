@@ -116,7 +116,14 @@ if CommandLine.arguments.contains("--manage") || Bundle.main.bundleIdentifier ==
         print("\(manager.registeredCount) de \(Command.allCases.count) atajos disponibles")
         exit(0)
     }
-    application.delegate = manager
-    manager.start()
-    withExtendedLifetime(manager) { application.run() }
+    let delegate = AppDelegate(runtime: manager)
+    application.delegate = delegate
+    do { try delegate.start() }
+    catch {
+        let alert = NSAlert()
+        alert.messageText = error.rawValue
+        alert.runModal()
+        exit(1)
+    }
+    withExtendedLifetime(delegate) { application.run() }
 }

@@ -1,10 +1,10 @@
-import Dispatch
+
 import Testing
 @testable import Preview
 
 private func activity(moving: Bool = false, switching: Bool = false, animating: Bool = false,
-                      handoff: Bool = false, focus: DispatchWorkItem? = nil, layout: DispatchWorkItem? = nil,
-                      scan: DispatchWorkItem? = nil, returnFocus: DispatchWorkItem? = nil) -> RuntimeActivity {
+                      handoff: Bool = false, focus: Bool = false, layout: Bool = false,
+                      scan: Bool = false, returnFocus: Bool = false) -> RuntimeActivity {
     RuntimeActivity(movingWindow: moving, switchingSpace: switching, animating: animating, pendingHandoff: handoff,
                     focus: focus, layout: layout, scan: scan, returnFocus: returnFocus)
 }
@@ -31,16 +31,10 @@ private func activity(moving: Bool = false, switching: Bool = false, animating: 
     #expect(handoff.allowsAction(mousePressed: false))
 }
 
-@Test func pendingWorkIsSampledWithoutRetainingLiveCancellationState() {
-    let work = DispatchWorkItem {}
-    func samples() -> [RuntimeActivity] {
-        [activity(focus: work), activity(layout: work), activity(scan: work), activity(returnFocus: work)]
-    }
-    let pending = samples()
-    work.cancel()
-    for state in pending {
+@Test func pendingUpdatesReportBusyWithoutBlockingActions() {
+    for state in [activity(focus: true), activity(layout: true), activity(scan: true), activity(returnFocus: true)] {
         #expect(state.busy)
         #expect(state.allowsAction(mousePressed: false))
     }
-    for state in samples() { #expect(!state.busy) }
+
 }

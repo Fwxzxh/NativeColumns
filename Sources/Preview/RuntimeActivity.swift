@@ -1,4 +1,3 @@
-import Dispatch
 
 struct RuntimeActivity: Sendable {
     let animating: Bool
@@ -6,11 +5,10 @@ struct RuntimeActivity: Sendable {
     private let pendingWork: Bool
 
     init(movingWindow: Bool, switchingSpace: Bool, animating: Bool, pendingHandoff: Bool,
-         focus: DispatchWorkItem?, layout: DispatchWorkItem?, scan: DispatchWorkItem?, returnFocus: DispatchWorkItem?) {
+         focus: Bool, layout: Bool, scan: Bool, returnFocus: Bool) {
         self.animating = animating
         transitioning = movingWindow || switchingSpace
-        pendingWork = pendingHandoff || focus?.isCancelled == false || layout?.isCancelled == false
-            || scan?.isCancelled == false || returnFocus?.isCancelled == false
+        pendingWork = pendingHandoff || focus || layout || scan || returnFocus
     }
 
     // LayoutPort reports animation separately; a pending update need not block an explicit action.

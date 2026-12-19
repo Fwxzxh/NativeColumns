@@ -4,12 +4,11 @@ import Columns
 import SpaceBridge
 
 @MainActor
-final class Manager: NSObject, NSApplicationDelegate {
+final class Manager: NSObject, ApplicationRuntime {
     private lazy var monitor = FocusMonitor()
-    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
-        monitor.show()
-        return false
-    }
+    private var requestQuit: (() -> Void)?
+
+    func showPanel() { monitor.show() }
 
     private var keyboard: KeyboardModel { monitor.preferences.keyboard }
     private let hotkeys = HotkeyRegistry()
@@ -17,13 +16,13 @@ final class Manager: NSObject, NSApplicationDelegate {
     private var watchingKeys: Timer?
     private var focusWatch: Timer?
     private let animation = ScrollAnimation()
-    private var cache: NavigationCache?
+    private var cache = NavigationCache<Window>()
     private var focusWork: DispatchWorkItem?
     private var expectedFocus: (id: UInt32, deadline: Double)?
     private var diagramFrames: [UInt64:[UInt32:CGRect]] = [:]
     private var layouts: [UInt64: Strip] = [:]
     private var journal = Journal()
-    private var snapshotTimer: DispatchWorkItem?
+    private let snapshotWork = DeferredWork()
     private var settings: WorkspaceConfig { monitor.preferences.config }
 
     private func snapshot(_ id: UInt64) {
@@ -32,12 +31,15 @@ final class Manager: NSObject, NSApplicationDelegate {
     }
 
     private func flushLayouts() {
-        snapshotTimer?.cancel()
+        snapshotWork.cancel()
         for id in layouts.keys { snapshot(id) }
         _ = save()
     }
 
-    func applicationWillTerminate(_ notification: Notification) { animation.cancel(); flushLayouts() }
+    func shutdown() {
+        animation.cancel()
+        flushLayouts()
+    }
 
     private func write(_ change: (inout WorkspaceConfig) throws -> Void) -> Bool {
         do {
@@ -72,14 +74,14 @@ final class Manager: NSObject, NSApplicationDelegate {
     }
 
     private let journalStore = JournalStore(file: Configuration.directory.appendingPathComponent("frames.json"))
-    private var timer: DispatchWorkItem?
+    private let layoutWork = DeferredWork()
     private var managedOwners: Set<pid_t> = []
     private lazy var windowObservers = WindowObserverRegistry { [weak self] event in
         self?.handleWindowEvent(event)
     }
     private var retries = 0
     private var scan = SpaceScan()
-    private var scanRetry: DispatchWorkItem?
+    private let scanRetry = DeferredWork()
     private var spaceSync: DispatchWorkItem?
     private var spaceFocus = SpaceFocus()
     private var returnWork: DispatchWorkItem?
@@ -90,13 +92,15 @@ final class Manager: NSObject, NSApplicationDelegate {
     private var activity: RuntimeActivity {
         RuntimeActivity(movingWindow: movingWindow, switchingSpace: spaceSync != nil,
                         animating: animation.isRunning, pendingHandoff: animation.handoff != nil,
-                        focus: focusWork, layout: timer, scan: scanRetry, returnFocus: returnWork)
+                        focus: focusWork?.isCancelled == false, layout: layoutWork.isPending,
+                        scan: scanRetry.isPending, returnFocus: returnWork?.isCancelled == false)
     }
 
-    func start() {
+    func start(onQuit: @escaping () -> Void) throws(StartupError) {
         do { journal = try journalStore.load() }
-        catch { stop("No se pudo leer el respaldo de posiciones."); return }
-        guard registerKeys() else { stop("No se pudieron reservar los atajos. Comprueba si otra app los usa."); return }
+        catch { throw .journal }
+        guard registerKeys() else { throw .hotkeys }
+        requestQuit = onQuit
         keyboard.refresh = { [weak self] in self?.refreshKeyboard(force: true) }
         keyboard.send = { [weak self] in self?.sendWindow($0) }
         if #available(macOS 27, *) {
@@ -131,7 +135,7 @@ final class Manager: NSObject, NSApplicationDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(spaceChanged(_:)),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
         monitor.permissionChanged = { [weak self] in
-            self?.cache = nil
+            self?.cache.invalidate()
             self?.animation.cancel()
             EnhancedUI.shared.recover()
             PasskeyCapture.shared.refresh()
@@ -147,7 +151,7 @@ final class Manager: NSObject, NSApplicationDelegate {
         DistributedNotificationCenter.default().addObserver(self, selector: #selector(reloadConfig),
             name: Configuration.changed, object: nil)
         do { monitor.preferences.config = try Configuration.load() }
-        catch { stop("No se pudo leer configuration.json."); return }
+        catch { throw .configuration }
         Window.gaps = settings.gaps
         Window.rules = settings.rules ?? []
         Window.originalSize = { [weak self] id, app in
@@ -184,12 +188,6 @@ final class Manager: NSObject, NSApplicationDelegate {
         syncNavigation()
     }
 
-    private func stop(_ message: String) {
-        let alert = NSAlert()
-        alert.messageText = message
-        alert.runModal()
-        NSApp.terminate(nil)
-    }
 
     func registerKeys() -> Bool {
         var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
@@ -260,7 +258,7 @@ final class Manager: NSObject, NSApplicationDelegate {
     var registeredCount: Int { hotkeys.count }
 
     private func syncNavigation() {
-        cache = nil
+        cache.invalidate()
         lastSpace = nil
         let spaces = SpaceInfo.list()
         monitor.preferences.spaces = spaces
@@ -296,17 +294,16 @@ final class Manager: NSObject, NSApplicationDelegate {
         if entering { Navigator.dismissIfOpen() }
         let began = ProcessInfo.processInfo.systemUptime
         spaceSync?.cancel()
-        scanRetry?.cancel()
+        scanRetry.cancel()
         scan.resetObservation()
         retries = 0
         hotkeys.unregister(.toggleFloating)
         monitor.preferences.spaces = SpaceInfo.list()
-        timer?.cancel()
+        layoutWork.cancel()
         focusWork?.cancel()
         focusWork = nil
-        timer = nil
         expectedFocus = nil
-        cache = nil
+        cache.invalidate()
         animation.cancel()
         navigation(false)
         lastSpace = nil
@@ -383,7 +380,7 @@ final class Manager: NSObject, NSApplicationDelegate {
                 }
                 guard Desktop.currentID() == record.space else { return }
                 if !visible { self.focusWatch?.invalidate() }
-                self.cache = nil
+                self.cache.invalidate()
                 self.run(nil, fading: visible ? record.id : nil)
             }
         }
@@ -501,19 +498,13 @@ final class Manager: NSObject, NSApplicationDelegate {
     }
 
     @objc private func schedule() {
-        cache = nil
+        cache.invalidate()
         enqueue(after: 65)
     }
 
     private func enqueue(after milliseconds: Int) {
-        timer?.cancel()
-        guard !layouts.isEmpty else { return }
-        let work = DispatchWorkItem { [weak self] in
-            self?.timer = nil
-            self?.run(nil)
-        }
-        timer = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(milliseconds), execute: work)
+        guard !layouts.isEmpty else { layoutWork.cancel(); return }
+        layoutWork.schedule(after: .milliseconds(milliseconds)) { [weak self] in self?.run(nil) }
     }
 
     private func observe(_ windows: [Window], floating: [Window] = []) {
@@ -534,7 +525,7 @@ final class Manager: NSObject, NSApplicationDelegate {
         case .titleChanged:
             if Window.rules.contains(where: { $0.scope == .title }) { schedule() }
         case .created:
-            cache = nil
+            cache.invalidate()
             enqueue(after: 0)
         case .visibilityChanged:
             schedule()
@@ -551,11 +542,11 @@ final class Manager: NSObject, NSApplicationDelegate {
     private func restore(_ desktop: Desktop, _ windows: [Window]) {
         returnWork?.cancel()
         spaceFocus.clear(desktop.id)
-        scanRetry?.cancel()
+        scanRetry.cancel()
         scan.resetObservation()
         snapshot(desktop.id)
         hotkeys.unregister(.toggleFloating)
-        cache = nil
+        cache.invalidate()
         expectedFocus = nil
         focusWork?.cancel()
         animation.cancel()
@@ -606,21 +597,20 @@ final class Manager: NSObject, NSApplicationDelegate {
             if NSEvent.pressedMouseButtons != 0 { enqueue(after: 24); return }
             if animation.isRunning && Window.focusedID() == (animation.handoff?.source.id ?? lastIDs.first) {
                 // A second window may have opened or closed without moving the focus.
-                if cache == nil { enqueue(after: 80) }
+                if cache.isEmpty { enqueue(after: 80) }
                 return
             }
         }
         animation.drain()
-        if command == .restore { timer?.cancel(); restore(desktop, Window.scan(desktop, restoring: journal)); return }
+        if command == .restore { layoutWork.cancel(); restore(desktop, Window.scan(desktop, restoring: journal)); return }
         var pending = false
-        let cached = eventTime == nil ? nil : cache?.refreshed(on: desktop)
+        let cached = cache.lookup(on: desktop, navigating: eventTime != nil, refresh: Window.refreshNavigation)
         var floating: [Window] = []
         var windows: [Window]
         if let cached {
             windows = cached
             Performance.shared.hits += 1
         } else {
-            cache = nil
             windows = Window.scan(desktop, fading: fading, onFloating: { floating.append($0) },
                                   pending: { pending = true })
             if eventTime != nil { Performance.shared.scans += 1 }
@@ -644,7 +634,7 @@ final class Manager: NSObject, NSApplicationDelegate {
                   floatingTarget.map({ $0.matches(w.record) }) ?? true,
                   let layout = layouts[desktop.id], Desktop.current()?.id == desktop.id else { return }
             animation.cancel()
-            cache = nil
+            cache.invalidate()
             let saved = journal
             let live = windows.map(\.record)
             if journal.exceptions?.contains(where: { $0.matches(w.record) }) == true {
@@ -675,7 +665,7 @@ final class Manager: NSObject, NSApplicationDelegate {
             } ?? journal.snapshots?[space]
             let exceptions = Set((journal.exceptions ?? []).filter { $0.space == space }.map(\.id))
                 .union(floating.map(\.id))
-            scanRetry?.cancel()
+            scanRetry.cancel()
             let waiting = scan.shouldWait(space: space, reference: reference, live: windows.map(\.record),
                                           excluding: exceptions, now: ProcessInfo.processInfo.systemUptime,
                                           sameDesktop: lastSpace == space && !pending && spaceSync == nil) {
@@ -683,14 +673,11 @@ final class Manager: NSObject, NSApplicationDelegate {
             }
             if waiting || scan.needsFollowUp {
                 // Check once more after a confirmed absence: a late AX window may not send a creation event.
-                let work = DispatchWorkItem { [weak self] in
-                    self?.scanRetry = nil
+                scanRetry.schedule(after: .milliseconds(waiting ? 210 : 1500)) { [weak self] in
                     guard let self, Desktop.currentID() == space else { return }
                     if waiting && command != nil { self.syncNavigation() }
                     else { self.run(nil) }
                 }
-                scanRetry = work
-                DispatchQueue.main.asyncAfter(deadline: .now() + (waiting ? 0.21 : 1.5), execute: work)
                 if waiting {
                     // Focus can return before it is safe to prune the saved layout.
                     let live = windows.map(\.record)
@@ -717,16 +704,12 @@ final class Manager: NSObject, NSApplicationDelegate {
         if pending && retries < 3 {
             retries += 1
             let retry = retries
-            timer?.cancel()
-            let work = DispatchWorkItem { [weak self] in
-                self?.timer = nil
+            layoutWork.schedule(after: .milliseconds(400)) { [weak self] in
                 guard let self, Desktop.current()?.id == desktop.id else { return }
                 if self.layouts[desktop.id] == nil && command == .tile {
                     self.run(.tile, retry: retry)
                 } else { self.run(nil) }
             }
-            timer = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4, execute: work)
         }
         // Wait for AX to report the rest of a saved stack before pruning it.
         if pending && retry < 3 && command == .tile && layouts[desktop.id] == nil
@@ -800,7 +783,7 @@ final class Manager: NSObject, NSApplicationDelegate {
         }
         let oldOffset = strip.offset
         let frames: [UInt32: CGRect]
-        if let prior = cache?.frames,
+        if let prior = cache.frames,
            let shifted = strip.translating(prior, focus: focus, in: area, gap: gaps.spacing) {
             frames = shifted
         } else {
@@ -818,17 +801,12 @@ final class Manager: NSObject, NSApplicationDelegate {
             navigation(false)
             return
         }
-        if !pending && participants.count == windows.count {
-            let expiry = cache?.expires ?? (ProcessInfo.processInfo.systemUptime + 1.5)
-            cache = NavigationCache(desktop: desktop, windows: windows, expires: expiry, frames: frames)
-        }
+        cache.store(on: desktop, windows: windows, frames: frames,
+                    complete: !pending && participants.count == windows.count)
         let arrivals = reflow ? Set(ids).subtracting(lastIDs) : []
         layouts[desktop.id] = strip
         diagramFrames[desktop.id] = frames
-        snapshotTimer?.cancel()
-        let flush = DispatchWorkItem { [weak self] in self?.flushLayouts() }
-        snapshotTimer = flush
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.8, execute: flush)
+        snapshotWork.schedule(after: .milliseconds(800)) { [weak self] in self?.flushLayouts() }
         lastSpace = desktop.id
         lastIDs = [focus] + ids.filter { $0 != focus }
         if cached == nil { observe(windows, floating: floating) }
@@ -935,11 +913,11 @@ final class Manager: NSObject, NSApplicationDelegate {
 
     private func quit() {
         animation.drain()
-        timer?.cancel()
+        layoutWork.cancel()
         if AXIsProcessTrusted(), let desktop = Desktop.current(), layouts[desktop.id] != nil {
             restore(desktop, Window.scan(desktop, restoring: journal))
         }
-        NSApp.terminate(nil)
+        requestQuit?()
     }
 }
 
@@ -1002,8 +980,8 @@ extension Manager {
     private func beginMove(_ record: SavedWindow, app: NSRunningApplication, from desktop: Desktop,
                            to info: SpaceInfo) -> Bool {
         animation.cancel()
-        cache = nil
-        timer?.cancel()
+        cache.invalidate()
+        layoutWork.cancel()
         focusWork?.cancel()
         expectedFocus = nil
         movingWindow = true
@@ -1151,7 +1129,7 @@ extension Manager {
                 return ActionReply("saved_for_visit")
             }
             animation.cancel()
-            cache = nil
+            cache.invalidate()
             layouts[info.id] = next
             run(.tile)
             guard Desktop.currentID() == info.id, let applied = layouts[info.id],

@@ -296,19 +296,10 @@ struct Window {
     }
 }
 
-// Reuse AX handles only for a short burst. Read current geometry and identity
-// from WindowServer each time, including when a previous transition is in flight.
-@MainActor
-struct NavigationCache {
-    let desktop: Desktop
-    let windows: [Window]
-    let expires: TimeInterval
-    var frames: [UInt32: CGRect]
-
-    func refreshed(on current: Desktop) -> [Window]? {
-        guard current.id == desktop.id, current.area == desktop.area,
-              ProcessInfo.processInfo.systemUptime < expires,
-              let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements], 0)
+extension Window {
+    // Recheck geometry and identity even when a previous transition is in flight.
+    static func refreshNavigation(_ windows: [Window], on desktop: Desktop) -> [Window]? {
+        guard let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly,.excludeDesktopElements], 0)
                 as? [[String: Any]] else { return nil }
         var remaining = Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0) })
         var result: [Window] = []
@@ -320,7 +311,7 @@ struct NavigationCache {
                   !w.app.isTerminated, !w.app.isHidden, desktop.contains(id),
                   let dict = row["kCGWindowBounds"] as? NSDictionary,
                   let rect = CGRect(dictionaryRepresentation: dict),
-                  rect.intersects(current.area), !rect.isEmpty else { return nil }
+                  rect.intersects(desktop.area), !rect.isEmpty else { return nil }
             let updated = SavedWindow(space: desktop.id, id: id, pid: w.record.pid,
                                       launch: w.record.launch, frame: rect)
             result.append(Window(app: w.app, ax: w.ax, record: updated))
