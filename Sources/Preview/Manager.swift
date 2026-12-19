@@ -1056,72 +1056,37 @@ extension Manager {
         }
         let desktop = Desktop(id: info.id, area: active.area)
         let inventory = try Window.inventory(desktop)
-        let ids = request.operation.ids
-        let invalid = AgentError("window_changed", "La ventana no está disponible. Consulta windows list.")
-        guard Set(ids).count == ids.count, request.targets.count == ids.count else { throw AgentError.usage }
-        for id in ids {
-            guard let original = request.targets.first(where: { $0.id == id }),
-                  let (app, record) = inventory.first(where: { $0.1.matches(original) }),
-                  !app.isTerminated else { throw invalid }
-            if let ax = Window.elements(record.pid)[id] {
-                let decision = Window.decision(app, ax, layer: 0, area: active.area, size: record.frame.size, id: id)
-                guard decision.mode == .tiled || decision.mode == .floating else { throw invalid }
-                if case .move = request.operation {
-                    guard attribute(ax, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole,
-                          attribute(ax, kAXModalAttribute) as? Bool != true else { throw invalid }
-                }
-            } else if info.current { throw invalid }
-        }
-        guard Desktop.currentID() == active.id, ids.allSatisfy(desktop.contains) else { throw AgentError.changed }
+        let targets = try request.validatedTargets(in: inventory, on: desktop, activeID: active.id)
         switch request.operation {
         case let .move(id, destination):
             guard destination != info.id, let target = spaces.first(where: { $0.id == destination }),
-                  let (app, record) = inventory.first(where: { $0.1.id == id }) else { throw AgentError.usage }
+                  let (app, record) = targets[id] else { throw AgentError.usage }
             guard beginMove(record, app: app, from: desktop, to: target) else {
                 throw AgentError("move_rejected", "macOS rechazó el traslado.")
             }
             return ActionReply("requested")
         case let .focus(id):
-            guard info.current, let (app, record) = inventory.first(where: { $0.1.id == id }),
-                  let ax = Window.elements(record.pid)[id] else { throw invalid }
+            guard info.current, let (app, record) = targets[id],
+                  let ax = Window.elements(record.pid)[id] else { throw AgentError.windowChanged }
             if let input = request.sessionInput, input != .current() { throw AgentSession.interrupted }
             activateWindow(Window(app: app, ax: ax, record: record), reason: "cli")
             return ActionReply("requested")
         case let .floating(id, desired):
             guard info.current, let strip = layouts[info.id],
-                  let record = inventory.first(where: { $0.1.id == id })?.1 else { throw invalid }
+                  let record = targets[id]?.1 else { throw AgentError.windowChanged }
             func detached() -> Bool { journal.exceptions?.contains { $0.matches(record) } == true }
-            guard detached() || strip.order.contains(id) else { throw invalid }
+            guard detached() || strip.order.contains(id) else { throw AgentError.windowChanged }
             if detached() != desired { run(.toggleFloating, floatingTarget: record) }
-            guard detached() == desired else { throw invalid }
+            guard detached() == desired else { throw AgentError.windowChanged }
             return ActionReply("applied")
         case let .arrange(edit):
-            guard settings.modes[info.key] == .tiling else {
-                throw AgentError("floating_space", "Activa tiling en el escritorio antes de organizar columnas.")
-            }
-            let records = inventory.map { $0.1 }
-            let original = layouts[info.id] ?? journal.snapshots?[info.id]?.survivingLayout(records)
-            var strip = original ?? Strip()
-            if info.current {
-                guard layouts[info.id] != nil, ids.allSatisfy(strip.order.contains),
-                      request.targets.allSatisfy({ journal.original(for: $0) != nil }) else { throw invalid }
-            } else {
-                // Store intent for the next visit. Only the active scan can admit windows into tiling.
-                guard request.targets.allSatisfy({ item in
-                    journal.exceptions?.contains { $0.matches(item) } != true
-                }) else { throw invalid }
-                strip.update(windows: strip.order + ids, focused: strip.current)
-            }
-            let minimums = Dictionary(uniqueKeysWithValues: inventory.map { app, record in
-                (record.id, AppSizeConstraints.minimum(app.bundleIdentifier ?? ""))
-            })
-            guard let next = strip.arranging(edit, box: settings.gaps.box(active.area),
-                                            gap: settings.gaps.spacing, minimums: minimums) else {
-                throw AgentError("invalid_layout", "Comprueba las columnas de origen y los tamaños mínimos.")
-            }
+            let planner = ArrangementPlanner(space: info, settings: settings, area: active.area,
+                                             layout: layouts[info.id], journal: journal)
+            let plan = try planner.plan(edit, targets: targets.values.map { $0.1 },
+                                        inventory: inventory.map { ($0.1, $0.0.bundleIdentifier ?? "") })
             let before = journal
             if journal.snapshots == nil { journal.snapshots = [:] }
-            journal.snapshots?[info.id] = LayoutSnapshot(next, members: records)
+            journal.snapshots?[info.id] = plan.snapshot
             guard save() else { journal = before; throw AgentError("save_failed", "No se pudo guardar la distribución.") }
             if !info.current {
                 layouts[info.id] = nil
@@ -1130,10 +1095,10 @@ extension Manager {
             }
             animation.cancel()
             cache.invalidate()
-            layouts[info.id] = next
+            layouts[info.id] = plan.layout
             run(.tile)
             guard Desktop.currentID() == info.id, let applied = layouts[info.id],
-                  applied.columnInfo == next.columnInfo else {
+                  applied.columnInfo == plan.layout.columnInfo else {
                 throw AgentError("unconfirmed", "La distribución cambió. Comprueba layout show.")
             }
             return ActionReply("applied")
