@@ -1,4 +1,4 @@
-# NativeColumns 0.57
+# NativeColumns 0.58
 
 Gestor experimental para macOS con un monitor y escritorios de Mission Control. El icono de la barra de menús muestra la distribución y el número del escritorio actual. Haz clic para abrir el centro de control o usa ⌃⌥, para abrir Configuración.
 
@@ -110,7 +110,7 @@ Si recibes `window_not_visible` o `point_unconfirmed`, comprueba si hay un panel
 
 En tiling, la distribución **Adaptable** usa entre 24 y 64 pt según las proporciones de las columnas y el área útil de la pantalla. Muestra hasta ocho columnas y tres filas por columna alrededor del foco. La celda rellena identifica la ventana enfocada. Cuando parte de la distribución queda fuera de pantalla, la línea inferior marca el tramo visible. El panel mide entre 332 y 400 pt. Su miniatura usa la misma referencia y permite desplazarse por toda la distribución.
 
-El indicador se desliza en la dirección del cambio de escritorio y hace un fundido al cambiar de modo o reorganizar columnas. Cambiar solo el foco actualiza la marca al instante. Las transiciones usan las curvas del borde y la velocidad configurada. Se desactivan con Instantáneo o Reducir movimiento de macOS.
+Al pasar del escritorio 1 al 4, la miniatura nueva entra por la derecha. Al volver del 4 al 1 entra por la izquierda. El indicador hace un fundido al cambiar de modo o reorganizar columnas. Cambiar solo el foco actualiza la marca al instante. Las transiciones usan las curvas del borde y la velocidad configurada. Se desactivan con Instantáneo o Reducir movimiento de macOS.
 
 En **General → Barra de menús** puedes elegir **Compacta** para volver al icono de 22 pt y hasta tres columnas, u ocultar el número del escritorio. Dos rectángulos superpuestos indican modo flotante y un triángulo de alerta indica que falta Accesibilidad.
 

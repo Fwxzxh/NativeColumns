@@ -1,5 +1,9 @@
 # Historial de NativeColumns
 
+## 0.58 · 2026-12-19
+
+- La miniatura de la barra de menús se desliza según el orden de Mission Control. Los cambios de foco y distribución durante el salto actualizan el destino sin interrumpir la animación.
+
 ## 0.57 · 2026-12-19
 
 - Prueba de búsqueda de ventanas por WindowServer, Accesibilidad y MCP. Compara los identificadores, la latencia, las consultas y el tamaño de las respuestas.
