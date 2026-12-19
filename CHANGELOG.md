@@ -1,5 +1,110 @@
 # Historial de NativeColumns
 
+## 0.59.17 · 2026-12-19
+
+- La miniatura empieza con un margen de 140 ms en lugar de 160 ms. Se mantienen las curvas y el giro del número.
+
+## 0.59.16 · 2026-12-19
+
+- El margen de inicio de la miniatura tras la llegada prevista del escritorio baja de 220 a 160 ms. Se mantienen la curva y el giro del número.
+
+## 0.59.15 · 2026-12-19
+
+- La miniatura calcula la barra inferior antes del deslizamiento. El recorrido arranca más rápido y dedica más tiempo al frenado, sin cambiar el giro del número.
+
+## 0.59.14 · 2026-12-19
+
+- La miniatura recorre todo su ancho en 340 ms. El escritorio anterior sale por el lado opuesto y el número conserva su giro independiente.
+
+## 0.59.13 · 2026-12-19
+
+- La miniatura espera 60 ms más. El número gira hacia arriba al avanzar y hacia abajo al retroceder, dentro de su propio espacio.
+
+## 0.59.12 · 2026-12-19
+
+- El frenado de la barra espera la señal de cambio de escritorio y el número cambia al completar el recorrido.
+
+## 0.59.11 · 2026-12-19
+
+- La barra reserva un frenado corto para cuando Mission Control vuelve a mostrar actualizaciones en vivo. El número y las columnas se mueven juntos dentro del indicador nativo.
+
+## 0.59.10 · 2026-12-19
+
+- El número y la miniatura frenan juntos hasta 60 ms después de la llegada prevista del escritorio. El recorrido se adapta al ancho disponible y alcanza 24 pt.
+
+## 0.59.9 · 2026-12-19
+
+- La barra ajusta el frenado a la llegada estimada de Mission Control con atajos numerados. Al navegar por gestos, actualiza el destino confirmado sin un segundo desplazamiento.
+
+## 0.59.8 · 2026-12-19
+
+- Al confirmar el escritorio, el indicador muestra solo la desaceleración final de 180 ms. Se anima una sola miniatura del destino y se conserva el ancho de la barra.
+
+## 0.59.7 · 2026-12-19
+
+- La barra inicia el deslizamiento al confirmar el escritorio activo con macOS. Se retiran la escucha de atajos y el retraso de 120 ms. Se mantienen el ancho fijo y la duración de 300 ms en estilo nativo a velocidad normal.
+
+## 0.59.6 · 2026-12-19
+
+- El deslizamiento de la barra empieza 120 ms después de anticipar un atajo numerado. Los gestos y las inversiones en curso mantienen el inicio inmediato.
+
+## 0.59.5 · 2026-12-19
+
+- La barra reserva un ancho estable al cambiar entre escritorios. Anticipa los atajos numerados de Mission Control cuando están disponibles y comprueba el escritorio real para corregir saltos cancelados.
+
+## 0.59.4 · 2026-12-19
+
+- El deslizamiento horizontal de la barra dura 300 ms en estilo nativo a velocidad normal. La barra obtiene el identificador y el número de escritorio en una sola consulta a WindowServer.
+
+## 0.59.3 · 2026-12-19
+
+- La barra se desplaza desde los primeros fotogramas. Si el mismo escritorio actualiza su distribución durante el recorrido, el botón conserva el ancho y la miniatura en movimiento hasta mostrar el estado más reciente al terminar.
+
+## 0.59.2 · 2026-12-19
+
+- La barra usa el deslizamiento directo de la variante B del laboratorio. El número y la miniatura viajan juntos en horizontal, con tamaño y opacidad constantes. La variante A sigue disponible en el laboratorio.
+
+## 0.59.1 · 2026-12-19
+
+- El número recorre una distancia menor en 390 ms con una entrada suave y un frenado progresivo. El límite de la animación sigue el rectángulo del texto de macOS para conservar el borde de la última columna.
+
+## 0.59 · 2026-12-19
+
+- El número del escritorio se desplaza verticalmente y la miniatura horizontalmente. Cada uno conserva su posición al invertir el sentido del cambio.
+- General → Barra de menús incluye un laboratorio para comparar dos animaciones con escritorios simulados, ajustar tiempos y probar cambios rápidos.
+
+## 0.58.7 · 2026-12-19
+
+- Las miniaturas animadas mantienen la misma orientación que el botón en reposo. La barra que indica la porción visible del escritorio permanece debajo de las columnas durante la transición.
+
+## 0.58.6 · 2026-12-19
+
+- La barra reserva el ancho del botón sin dibujar la miniatura ni el número de destino debajo de la animación. Ambos reaparecen al terminar el desplazamiento.
+
+## 0.58.5 · 2026-12-19
+
+- Al cambiar de escritorio, la miniatura saliente se reduce y atenúa mientras la nueva entra y frena suavemente. Si cambias otra vez durante el recorrido, la animación continúa desde las posiciones visibles.
+- Se conservan los 350 ms del estilo nativo a velocidad normal y el inicio sincronizado con el cambio de escritorio.
+
+## 0.58.4 · 2026-12-19
+
+- La barra muestra una miniatura de las ventanas flotantes con su posición, orden y foco. El marco punteado distingue los escritorios vacíos.
+- El desplazamiento arranca al detectar el cambio de escritorio y dura 350 ms en estilo nativo y 380 ms en suave a velocidad normal.
+
+## 0.58.3 · 2026-12-19
+
+- La barra inicia el desplazamiento al detectar el escritorio de destino sin esperar al análisis de ventanas. Mientras llega la distribución en vivo puede mostrar brevemente la última miniatura guardada.
+
+## 0.58.2 · 2026-12-19
+
+- Al entrar a un escritorio flotante, el símbolo conserva el ancho del diagrama anterior y se desplaza con aceleración y frenado suaves.
+
+- La transición del indicador comienza antes y mantiene su duración al alternar entre diagramas de distintos anchos. La compilación de depuración incluye una vista previa temporal con `--preview-menu`.
+
+## 0.58.1 · 2026-12-19
+
+- La barra de menús vuelve a usar la transición nativa de Core Animation para desplazar la miniatura y el número juntos en el sentido de Mission Control.
+
 ## 0.58 · 2026-12-19
 
 - La miniatura de la barra de menús se desliza según el orden de Mission Control. Los cambios de foco y distribución durante el salto actualizan el destino sin interrumpir la animación.

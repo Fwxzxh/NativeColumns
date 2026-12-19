@@ -132,3 +132,13 @@ La tarea consiste en enumerar los IDs candidatos de las apps indicadas. El adapt
 - `bytes` mide JSON compacto en UTF-8. `--tokens` cuenta ese mismo JSON con o200k_base, localmente. La primera ejecución puede descargar el vocabulario. Se excluyen las instrucciones del modelo, los esquemas, la envoltura RPC y copias duplicadas de la misma respuesta.
 - `onlyHere` y `missingVsContext` cuentan diferencias de IDs con respecto a `context`. Una diferencia indica que los resultados tienen distinta cobertura. El recuento no determina qué IDs son correctos.
 - No se guardan títulos ni contenido de ventanas. Las estrategias no toman capturas, no cambian el foco ni interactúan con los controles. Esta medición evalúa descubrimiento de ventanas, no una tarea visual completa ni el coste facturado por un agente.
+
+### Probar la animación sin reinstalar
+
+Con una sola pantalla y al menos una ventana normal visible propia del escritorio, `NC_TEST_VISIBLE_MAP=1 swift test --filter floatingMapReadsVisibleWindows` comprueba la lectura de geometría y el dibujo sin mover ventanas.
+
+`NC_TEST_MENU=1 swift test --filter statusButtonRetargetsInFlight` crea un botón temporal en la barra y comprueba la inversión a mitad de recorrido, los cambios rápidos y la limpieza de capas.
+
+Usa `swift run native-columns --menu-lab` para comparar A y B hasta cerrar el panel. Los dos indicadores usan el mismo renderizador de producción. El escritorio 4 incluye la barra del monitor, el 10 cambia el número a dos cifras y el 5 y el 6 simulan flotantes. Ejecuta `NC_TEST_MENU=1 swift test --no-parallel --filter MenuSlideTests` para comprobar las capas y la orientación.
+
+Ejecuta `swift run native-columns --preview-menu` en una sesión gráfica. La compilación de depuración muestra un segundo indicador temporal con distribuciones de ejemplo que alternan entre los mosaicos 1 y 4, el escritorio flotante 5 con dos ventanas y el 6 vacío durante 18 segundos. Haz clic en el indicador de prueba para cerrarlo antes. Usa el estilo nativo a 1× y respeta Reducir movimiento. No cambia de escritorio ni arranca otro gestor. Sirve para evaluar la animación del botón. Para verificar la sincronización con Mission Control hace falta probar la aplicación instalada.

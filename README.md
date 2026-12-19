@@ -1,4 +1,4 @@
-# NativeColumns 0.58
+# NativeColumns 0.59.17
 
 Gestor experimental para macOS con un monitor y escritorios de Mission Control. El icono de la barra de menús muestra la distribución y el número del escritorio actual. Haz clic para abrir el centro de control o usa ⌃⌥, para abrir Configuración.
 
@@ -110,9 +110,13 @@ Si recibes `window_not_visible` o `point_unconfirmed`, comprueba si hay un panel
 
 En tiling, la distribución **Adaptable** usa entre 24 y 64 pt según las proporciones de las columnas y el área útil de la pantalla. Muestra hasta ocho columnas y tres filas por columna alrededor del foco. La celda rellena identifica la ventana enfocada. Cuando parte de la distribución queda fuera de pantalla, la línea inferior marca el tramo visible. El panel mide entre 332 y 400 pt. Su miniatura usa la misma referencia y permite desplazarse por toda la distribución.
 
-Al pasar del escritorio 1 al 4, la miniatura nueva entra por la derecha. Al volver del 4 al 1 entra por la izquierda. El indicador hace un fundido al cambiar de modo o reorganizar columnas. Cambiar solo el foco actualiza la marca al instante. Las transiciones usan las curvas del borde y la velocidad configurada. Se desactivan con Instantáneo o Reducir movimiento de macOS.
+La miniatura anterior sale mientras la nueva entra por la derecha al avanzar o por la izquierda al retroceder. La miniatura arranca rápido y frena gradualmente durante un recorrido de 380 ms con el estilo nativo a velocidad normal. El número gira en su propio espacio hacia arriba al avanzar y hacia abajo al retroceder. El salto es directo, sin mostrar escritorios intermedios. El indicador hace un fundido al cambiar de modo o reorganizar columnas. Cambiar solo el foco actualiza la marca al instante. Las transiciones respetan la velocidad configurada. Se desactivan con Instantáneo o Reducir movimiento de macOS.
 
-En **General → Barra de menús** puedes elegir **Compacta** para volver al icono de 22 pt y hasta tres columnas, u ocultar el número del escritorio. Dos rectángulos superpuestos indican modo flotante y un triángulo de alerta indica que falta Accesibilidad.
+La barra reserva un ancho fijo para cada combinación de tamaño y número visible. Si macOS permite observar el teclado, la barra reconoce atajos numerados únicos de Mission Control por código y modificadores, sin leer texto ni guardar pulsaciones. Prepara el destino fuera del área visible de la miniatura y espera la notificación de cambio de escritorio para iniciar el frenado, con un margen de 140 ms desde la llegada prevista para la actualización de la barra y una espera máxima si falta la señal. Comprueba el escritorio real para corregir predicciones fallidas. Con gestos o sin acceso al teclado, actualiza el indicador al confirmar el escritorio sin añadir otro movimiento.
+
+En **General → Barra de menús** puedes elegir **Compacta** para volver al icono de 22 pt y hasta tres columnas, u ocultar el número del escritorio. En modo flotante, la miniatura muestra la posición y superposición de hasta cinco ventanas del escritorio (tres en Compacta). La ventana enfocada aparece rellena y un marco punteado indica que no hay ventanas visibles propias del escritorio. Un triángulo de alerta indica que falta Accesibilidad.
+
+En **General → Barra de menús → Laboratorio de movimiento** puedes comparar dos indicadores temporales. A muestra el deslizamiento completo de 300 ms. B muestra solo el frenado final. Puedes ajustar la duración y el frenado de B. Los cambios se ven en la siguiente transición. Pasa el cursor por los indicadores para identificarlos. El laboratorio usa escritorios simulados y descarta los ajustes al cerrar.
 
 El centro de control usa la geometría de la distribución y los iconos de las apps. Haz clic en una miniatura para enfocar su ventana, incluso si está fuera del área visible. Desplázate por la miniatura cuando haya muchas columnas o filas. Las ventanas flotantes compatibles aparecen en una lista. El panel no captura imágenes del contenido.
 

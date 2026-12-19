@@ -119,6 +119,7 @@ final class Manager: NSObject, NSApplicationDelegate {
         monitor.jump = { [weak self] item in self?.focusFromMenu(item) }
         monitor.tabs.choose = monitor.jump
         monitor.layout = { [weak self] space in self?.layouts[space] }
+        monitor.menuSnapshot = { [weak self] space in self?.journal.snapshots?[space] }
         monitor.preferences.quit = { [weak self] in self?.quit() }
         monitor.preferences.toggleWindow = { [weak self] in self?.run(.toggleFloating) }
         monitor.preferences.toggle = { [weak self] in
@@ -315,6 +316,7 @@ final class Manager: NSObject, NSApplicationDelegate {
     }
 
     @objc private func spaceChanged(_ notification: Notification) {
+        monitor.syncMenuSpace()
         firstWindowWork?.cancel()
         returnWork?.cancel()
         let entering = notification.name == NSWorkspace.activeSpaceDidChangeNotification
@@ -474,6 +476,7 @@ final class Manager: NSObject, NSApplicationDelegate {
     }
 
     @objc private func applicationActivated(_ note: Notification) {
+        monitor.syncMenuSpace()
         firstWindowWork?.cancel()
         guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
               app.activationPolicy == .regular, !managedOwners.contains(app.processIdentifier),

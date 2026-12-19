@@ -36,7 +36,7 @@ struct SettingsView: View {
                     AppDragIcon { model.verifyAccess() }.frame(width: 34, height: 34)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("NativeColumns").font(.headline)
-                        Text("0.58").font(.caption).foregroundStyle(.secondary)
+                        Text("0.59.17").font(.caption).foregroundStyle(.secondary)
                     }
                 }.padding(.bottom, 18)
                 ForEach(SectionName.allCases, id: \.self) { page in
@@ -140,6 +140,7 @@ struct SettingsView: View {
                 }
                 Toggle("Mostrar número de escritorio", isOn: $model.showSpaceNumber)
                     .toggleStyle(.switch).controlSize(.small)
+                Button("Laboratorio de movimiento…") { MenuLab.open() }
             }
             SettingsGroup("Ventana en foco") {
                 HStack(spacing: 12) {

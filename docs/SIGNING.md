@@ -83,3 +83,9 @@ developer=$(xcode-select -p)
 swift test --sdk "$developer/SDKs/MacOSX26.5.sdk" --scratch-path .build/check26 \
     -Xswiftc -plugin-path -Xswiftc "$developer/usr/lib/swift/host/plugins/testing"
 ```
+
+## Evitar solicitudes repetidas durante el desarrollo
+
+Si el llavero está desbloqueado pero cada firma requiere confirmación, revisa el diálogo de macOS durante una compilación que hayas iniciado. Comprueba que identifica a `/usr/bin/codesign` y la clave local de `NativeColumns Development`. Si confías en ese uso, puedes seleccionar **Permitir siempre** y autorizar en macOS. Esta decisión permite que otras invocaciones de `codesign` usen la misma clave, incluso para firmar otros binarios. No habilites el acceso para todas las aplicaciones.
+
+Vuelve a ejecutar `Scripts/package.sh` para comprobar el resultado. La autorización es local a la clave y al llavero de esa cuenta. Un llavero bloqueado o una identidad nueva pueden requerir otra autorización. Consulta [Control de acceso al llavero de Apple](https://support.apple.com/es-mx/guide/mac-help/kychn002/mac).

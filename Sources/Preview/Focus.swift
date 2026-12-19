@@ -32,41 +32,135 @@ final class FocusMonitor: NSObject {
     private var status: NSStatusItem?
 
     private let controls = ControlPanel()
+    private let menuAnimator = MenuAnimator()
     private var glyph: MenuGlyph?
     private var glyphSpace: SpaceInfo?
 
-    private let menuAnimator = MenuAnimator()
     private var missingDesktopSince: TimeInterval?
 
-    private func transition(_ button: NSStatusBarButton, to next: MenuGlyph, space: SpaceInfo?) {
-        let image = next.image()
-        guard let glyph, glyph.trusted, next.trusted, glyph.available, next.available,
-              let image, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-              let curve = preferences.motionStyle.layerCurve else {
-            menuAnimator.stop()
-            button.layer?.removeAnimation(forKey: kCATransition)
-            button.image = image
-            return
+    var menuSnapshot: (UInt64) -> LayoutSnapshot? = { _ in nil }
+    private var menuRetry: DispatchWorkItem?
+    private var floatingMaps: [UInt64: FloatingMap] = [:]
+    private var previewSpace: UInt64?
+    private var previewExpiry: DispatchWorkItem?
+
+    private let menuShortcut = MenuShortcut()
+    private var landing: DispatchWorkItem?
+    private var confirmation: DispatchWorkItem?
+    private var predictedOrigin: UInt64?
+
+    func anticipateMenu(_ number: Int, deadline: CFTimeInterval) {
+        guard preferences.trusted, glyphSpace != nil else { return }
+        landing?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, let button = self.status?.button, CACurrentMediaTime() < deadline else { return }
+            let spaces = SpaceInfo.list()
+            guard let origin = spaces.first(where: { $0.current }),
+                  let target = spaces.first(where: { $0.number == number }),
+                  target.id != origin.id, target.id != self.glyphSpace?.id,
+                  let desktop = Desktop.onSingleScreen(id: target.id) else { return }
+            self.predictedOrigin = origin.id
+            self.confirmation?.cancel()
+            let check = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.predictedOrigin = nil
+                self.syncMenuSpace()
+                self.schedule(after: 0)
+            }
+            self.confirmation = check
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: check)
+            self.showDestination(button, target, desktop, arrival: deadline)
         }
-        let timing = Timing(style: preferences.motionStyle, speed: preferences.motionSpeed,
-                            distance: max(button.bounds.width, image.size.width))
-        if let direction = MenuSlide(previous: glyphSpace, current: space), let old = glyph.image() {
-            button.layer?.removeAnimation(forKey: kCATransition)
-            menuAnimator.start(direction, button: button, from: old, to: image, timing: timing)
-            return
+        landing = work
+        let delay = max(0, deadline - CACurrentMediaTime() - 0.20)
+        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
+    }
+
+    private func showDestination(_ button: NSStatusBarButton, _ current: SpaceInfo, _ desktop: Desktop, arrival: CFTimeInterval? = nil) {
+        // The first AX scan may contain only the focused window. Allow time
+        // for the manager's 200 ms reconciliation *after* the Space arrives.
+        previewExpiry?.cancel()
+        previewSpace = nil
+        if preferences.config.modes[current.key] == .tiling || layout(desktop.id) != nil {
+            previewSpace = desktop.id
+            let expire = DispatchWorkItem { [weak self] in
+                guard let self, self.previewSpace == desktop.id else { return }
+                self.previewSpace = nil
+                self.schedule(after: 0)
+            }
+            previewExpiry = expire
+            let remaining = max(0, (arrival ?? 0) - CACurrentMediaTime())
+            DispatchQueue.main.asyncAfter(deadline: .now() + remaining + 0.4, execute: expire)
         }
-        // AX focus and the new layout can arrive separately during a Space switch.
-        if menuAnimator.updateDestination(image) { return }
-        let same = glyph.diagram.map { old in next.diagram.map { old.sameLayout(as: $0) } ?? false }
-            ?? (next.diagram == nil)
-        if !same {
-            let change = CATransition()
-            change.type = .fade
-            change.duration = timing.duration
-            change.timingFunction = curve
-            button.layer?.add(change, forKey: kCATransition)
+        updateMenu(button, current: current, desktop: desktop, trusted: preferences.trusted,
+                   focus: layout(desktop.id)?.current, arrival: arrival)
+    }
+
+    // App activation can precede the current Space ID by one or two frames.
+    // Read the destination independently of AX scans and the layout debounce.
+    func syncMenuSpace(attempt: Int = 0) {
+        menuRetry?.cancel()
+        menuRetry = nil
+        guard let button = status?.button, let previous = glyphSpace else { return }
+        // Read the ID and ordinal from one WindowServer snapshot.
+        if let current = SpaceInfo.list().first(where: { $0.current }),
+           let desktop = Desktop.onSingleScreen(id: current.id) {
+            if let predictedOrigin {
+                if current.id == predictedOrigin { return }
+                confirmation?.cancel()
+                self.predictedOrigin = nil
+                if current.id == previous.id { return }
+            }
+            if current.id != previous.id {
+                showDestination(button, current, desktop)
+                // Submit the slide before the manager reconciles shortcuts and AX.
+                CATransaction.flush()
+                return
+            }
         }
-        button.image = image
+        guard attempt < 3 else { return }
+        let retry = DispatchWorkItem { [weak self] in self?.syncMenuSpace(attempt: attempt + 1) }
+        menuRetry = retry
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(8 << attempt), execute: retry)
+    }
+
+    private func updateMenu(_ button: NSStatusBarButton, current: SpaceInfo?, desktop: Desktop?,
+                            trusted: Bool, focus: UInt32?, arrival: CFTimeInterval? = nil) {
+        if trusted, current?.id == predictedOrigin, predictedOrigin != nil { return }
+        let width: CGFloat = (preferences.compactBar ? 22 : 64) + (preferences.showSpaceNumber ? 42 : 16)
+        if status?.length != width { status?.length = width }
+        let number = preferences.showSpaceNumber ? current.map { " \($0.number)" } ?? "" : ""
+        var selection = focus
+        let diagram = desktop.flatMap { desk -> Diagram? in
+            let viewport = preferences.config.gaps.box(desk.area)
+            if let strip = layout(desk.id) {
+                return strip.diagram(frames: frames(desk.id), viewport: viewport)
+            }
+            if previewSpace == desk.id, let cached = menuSnapshot(desk.id) {
+                selection = cached.lastFocused
+                return cached.menuDiagram(viewport: viewport, gap: preferences.config.gaps.spacing)
+            }
+            return nil
+        }
+        if trusted, let current, current.id == previewSpace, current.id == glyphSpace?.id,
+           let previous = glyph?.diagram, (diagram?.count ?? 0) < previous.count { return }
+        let map = trusted && diagram == nil ? desktop.flatMap { floatingMaps[$0.id] } : nil
+        if let map { selection = map.focus }
+        let next = MenuGlyph(diagram: diagram, focus: selection, trusted: trusted,
+                             available: desktop != nil, compact: preferences.compactBar, floatingMap: map)
+        if next != glyph || glyphSpace?.id != current?.id || menuAnimator.title != number {
+            if controls.isVisible { controls.dismiss() }
+            let same = glyph?.diagram.map { old in next.diagram.map { old.sameLayout(as: $0) } ?? false }
+                ?? (next.diagram == nil)
+            let enabled = (arrival != nil || glyphSpace?.id == current?.id) && glyph?.trusted == true && glyph?.available == true && next.trusted && next.available
+            menuAnimator.update(button, image: next.image(previousWidth: menuAnimator.image?.size.width), title: number,
+                                previous: glyphSpace, current: current, layoutChanged: !same,
+                                style: enabled ? preferences.motionStyle : .instant, speed: preferences.motionSpeed,
+                                reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+                                floating: next.floating, arrival: arrival)
+            glyph = next
+        }
+        glyphSpace = current
     }
 
     var frames: (UInt64) -> [UInt32:CGRect] = { _ in [:] }
@@ -134,11 +228,12 @@ final class FocusMonitor: NSObject {
             button.imagePosition = .imageLeading
             button.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         }
+        menuShortcut.start(self)
         preferences.redraw = { [weak self] in self?.refresh() }
         let center = NSWorkspace.shared.notificationCenter
         center.addObserver(self, selector: #selector(activated), name: NSWorkspace.didActivateApplicationNotification, object: nil)
-        center.addObserver(self, selector: #selector(changed), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
-        NotificationCenter.default.addObserver(self, selector: #selector(changed), name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        center.addObserver(self, selector: #selector(changed(_:)), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(changed(_:)), name: NSApplication.didChangeScreenParametersNotification, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(panelClosed), name: NSWindow.willCloseNotification, object: panel)
         show()
     }
@@ -175,11 +270,15 @@ final class FocusMonitor: NSObject {
         schedule()
     }
 
-    @objc private func changed() {
+    @objc private func changed(_ notification: Notification) {
+        if notification.name == NSWorkspace.activeSpaceDidChangeNotification,
+           let id = Desktop.currentID() {
+            menuAnimator.confirmLanding(on: id)
+        }
         tabs.clear()
         controls.dismiss()
         border.orderOut(nil)
-        schedule(after: 0.12)
+        schedule(after: 0.04)
     }
 
     func schedule(after delay: Double = 0.025) {
@@ -254,25 +353,26 @@ final class FocusMonitor: NSObject {
         let tiled = trusted && active
         let mode = tiled ? "Tiling" : "Flotante"
         let panelTitle = "NativeColumns · " + mode + " · " + statusText
+        func visibleRows() -> [[String: Any]] {
+            CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0)
+                as? [[String: Any]] ?? []
+        }
+        let floatingRows = trusted && !active && desktop != nil ? visibleRows() : nil
         var focusedID: UInt32?
         defer {
             if let button = status?.button {
+                if let desktop, let floatingRows {
+                    floatingMaps[desktop.id] = FloatingMap.read(floatingRows, area: desktop.area,
+                                                                 focus: focusedID, contains: desktop.contains)
+                }
                 let current = desktop.flatMap { active in
                     preferences.spaces.first { $0.id == active.id } ?? SpaceInfo.list().first { $0.id == active.id }
                 }
                 let label = current.map { "Escritorio \($0.number) · " } ?? ""
-                let number = preferences.showSpaceNumber ? current.map { " \($0.number)" } ?? "" : ""
-                let next = MenuGlyph(diagram:desktop.flatMap { strip?.diagram(frames:frames($0.id), viewport:preferences.config.gaps.box($0.area)) },
-                                     focus:focusedID, trusted:trusted, available:desktop != nil, compact:preferences.compactBar)
-                if next != glyph || glyphSpace?.id != current?.id || button.title != number {
-                    transition(button, to: next, space: current)
-                    if controls.isVisible { controls.dismiss() }
-                    glyph = next
-                }
-                glyphSpace = current
-                if button.title != number { button.title = number }
-                let position = focusedID.flatMap { next.diagram?.tabPosition(for: $0) }
-                let description = label + panelTitle + (position.map { " · Pestaña \($0.index) de \($0.count)" } ?? "")
+                updateMenu(button, current: current, desktop: desktop, trusted: trusted, focus: focusedID)
+                let position = focusedID.flatMap { glyph?.diagram?.tabPosition(for: $0) }
+                let count = glyph?.floatingMap.map { $0.windows.count == 1 ? " · 1 ventana" : " · \($0.windows.count) ventanas" } ?? ""
+                let description = label + panelTitle + count + (position.map { " · Pestaña \($0.index) de \($0.count)" } ?? "")
                 let tip = description + "\nClic derecho para configurar · ⌥ clic para alternar modo"
                 if button.toolTip != tip {
                     button.toolTip = tip
@@ -313,13 +413,12 @@ final class FocusMonitor: NSObject {
         var id: UInt32 = 0
         if let ax, let symbol = windowID,
            unsafeBitCast(symbol, to: AXID.self)(ax, &id) != 0 { id = 0 }
-        if id != 0, strip?.order.contains(id) == true { focusedID = id }
+        if id != 0, !active || strip?.order.contains(id) == true { focusedID = id }
         guard let desktop, preferences.outline || panel.isVisible
         else { border.orderOut(nil); return }
         fallback = (active || panel.isVisible) && (id == 0 || observer == nil)
         // WindowServer returns visible windows front to back, even without AX.
-        let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0)
-            as? [[String: Any]] ?? []
+        let rows = floatingRows ?? visibleRows()
         for (index, row) in rows.enumerated() {
             guard row["kCGWindowOwnerPID"] as? pid_t == owner,
                   let layer = row["kCGWindowLayer"] as? Int, id != 0 || layer == 0,

@@ -66,6 +66,18 @@ public struct LayoutSnapshot: Codable {
 
     public var lastFocused: UInt32? { strip.current }
 
+    // Display only. Saved members may be stale until the live scan completes.
+    public func menuDiagram(viewport: CGRect, gap: CGFloat = 12) -> Diagram {
+        guard let focus = strip.current else { return strip.diagram(viewport: viewport) }
+        // Recreate the visible fractions on a copy, without moving any windows.
+        var preview = strip
+        // Missing minimums exclude windows from allFrames. Use their preferred widths.
+        let minimums = Dictionary(uniqueKeysWithValues: preview.order.map { ($0, CGSize.zero) })
+        let frames = preview.allFrames(in: viewport.insetBy(dx: -gap, dy: -gap),
+                                       minimums: minimums, focus: focus, gap: gap)
+        return preview.diagram(frames: frames, viewport: viewport)
+    }
+
     public func contains(_ record: SavedWindow) -> Bool {
         members.contains { $0.matches(record) }
     }

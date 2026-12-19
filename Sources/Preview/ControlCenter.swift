@@ -7,14 +7,18 @@ struct MenuGlyph: Equatable {
     let trusted: Bool
     let available: Bool
     var compact = false
+    var floatingMap: FloatingMap?
 
-    func image() -> NSImage? {
+    var floating: Bool { trusted && available && diagram == nil }
+
+    func image(previousWidth: CGFloat? = nil) -> NSImage? {
+        if floating { return FloatingMap.image(floatingMap, compact: compact, previousWidth: previousWidth) }
         let icon: NSImage?
         if !trusted || !available || (diagram?.count ?? 0) == 0 {
             let symbol =
                 !trusted
                 ? "exclamationmark.triangle"
-                : (!available ? "rectangle.dashed" : (diagram == nil ? "rectangle.on.rectangle" : "rectangle"))
+                : (!available ? "rectangle.dashed" : "rectangle")
             icon = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         } else {
             let width: CGFloat = compact ? 22 : diagram!.barWidth

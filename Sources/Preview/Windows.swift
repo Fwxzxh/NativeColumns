@@ -14,8 +14,10 @@ struct Desktop {
         return id
     }
     static func current() -> Desktop? {
-        guard NSScreen.screens.count == 1, let screen = NSScreen.screens.first,
-              let id = currentID() else { return nil }
+        currentID().flatMap { onSingleScreen(id: $0) }
+    }
+    static func onSingleScreen(id: UInt64) -> Desktop? {
+        guard NSScreen.screens.count == 1, let screen = NSScreen.screens.first else { return nil }
         let f = screen.visibleFrame
         return Desktop(id: id, area: CGRect(x: f.minX, y: screen.frame.maxY - f.maxY,
                                             width: f.width, height: f.height))

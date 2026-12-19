@@ -2,6 +2,10 @@ import AppKit
 import Columns
 
 let startup = Array(CommandLine.arguments.dropFirst())
+if startup == ["--menu-lab"] { MenuLab.run() }
+#if DEBUG
+if startup == ["--preview-menu"] { MenuPreview.run() }
+#endif
 if startup == ["mcp"] || startup == ["mcp", "--read-only"] {
     var server = AgentServer(readOnly: startup.count == 2)
     server.run()
