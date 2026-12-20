@@ -55,7 +55,6 @@ struct AgentServer {
             let choices: [String]?
             switch key {
             case "accent": choices = LiveSettings.colors.keys.sorted()
-            case "focusCurve": choices = ["follow","native","smooth","spring"]
             case "style": choices = LiveSettings.styles.keys.sorted()
             case "mode": choices = ["serial","parallel","adaptive","async"]
             default: choices = LiveSettings.flags.contains(key) ? ["true","false"] : nil

@@ -56,7 +56,6 @@ Consulta `"$ncwm" appearance show` y `"$ncwm" shortcuts show` antes de modificar
 
 ```sh
 "$ncwm" appearance set delayMS=140 slideMS=380 braking=0.34 rollDelayMS=90 rollMS=220
-"$ncwm" appearance set focusMS=180 viewportMS=0 focusCurve=follow
 ```
 
 Son ajustes persistentes. Usa `shortcuts set COMMAND ctrl+alt+k` y `shortcuts reset COMMAND` para una acción concreta. Ante `shortcut_conflict`, conserva la combinación anterior e informa del conflicto. MCP ofrece `appearance_show`, `shortcuts_show` y, con escritura, `appearance_set` con valores de texto, `shortcut_set` con command y binding y `shortcut_reset` con command.

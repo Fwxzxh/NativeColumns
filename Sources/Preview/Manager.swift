@@ -127,7 +127,6 @@ final class Manager: NSObject, ApplicationRuntime {
         }
         animation.onHandoffCancelled = { [weak self] in self?.schedule() }
         animation.onHandoff = { [weak self] in self?.completeHandoff($0) }
-        animation.menuProgress = { [weak self] in self?.monitor.menuFocus.scrollProgress($0) }
         animation.stateChanged = { [weak self] moving in self?.monitor.setScrolling(moving) }
         monitor.frames = { [weak self] space in self?.diagramFrames[space] ?? [:] }
         monitor.quickCommand = { [weak self] command in self?.run(command) }

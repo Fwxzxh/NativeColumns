@@ -26,14 +26,13 @@ final class FocusMonitor: NSObject {
             tabs.hide()
             pending?.cancel()
             border.orderOut(nil)
-        } else { menuFocus.scrollProgress(1); schedule() }
+        } else { schedule() }
     }
 
     private var status: NSStatusItem?
 
     private let controls = ControlPanel()
     private let menuAnimator = MenuAnimator()
-    let menuFocus = MenuFocus()
 
     func scrollMenu(_ desktop: Desktop, focus: UInt32) {
         guard scrolling, let current = glyphSpace, current.id == desktop.id,
@@ -162,18 +161,11 @@ final class FocusMonitor: NSObject {
             let enabled = (arrival != nil || glyphSpace?.id == current?.id) && glyph?.trusted == true && glyph?.available == true && next.trusted && next.available
             let timing = preferences.menuTiming
             menuAnimator.motion = MenuMotion(timing: timing, diagramMS: Double(timing.slideMS), landingBraking: timing.braking)
-            let trackFocus = enabled && same && current?.id == glyphSpace?.id &&
-                glyph?.compact == next.compact && menuAnimator.title == number && !menuAnimator.presentingSpace
-            if !trackFocus { menuFocus.cancel() }
             menuAnimator.update(button, image: next.image(previousWidth: menuAnimator.image?.size.width), title: number,
                                 previous: glyphSpace, current: current, layoutChanged: !same,
                                 style: enabled ? preferences.motionStyle : .instant, speed: preferences.motionSpeed,
                                 reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
                                 floating: next.floating, arrival: arrival)
-            if trackFocus, let old = glyph {
-                menuFocus.move(button, from: old, to: next, timing: timing, style: preferences.motionStyle,
-                               speed: preferences.motionSpeed, following: scrolling)
-            }
             glyph = next
         }
         glyphSpace = current

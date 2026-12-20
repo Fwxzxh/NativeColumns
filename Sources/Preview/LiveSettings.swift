@@ -3,7 +3,7 @@ import Columns
 
 // The manager validates the entire patch before touching UserDefaults.
 struct MenuTiming: Codable, Equatable {
-    // Optional for compatibility with menuTiming saved by 0.60–0.63.
+    // Preserve legacy values when saving desktop timing. Focus is always instant.
     var focusMS: Int?
     var viewportMS: Int?
     var focusCurve: String?
@@ -16,17 +16,16 @@ struct MenuTiming: Codable, Equatable {
 
 struct LiveSettings {
     static let flags = ["compactBar", "showSpaceNumber", "outline", "animateOutline", "automaticRadius", "continuousCorners"]
-    static let ranges = ["focusMS": 0...650, "viewportMS": 0...650, "thickness": 1...5, "manualRadius": 0...48, "borderGap": 0...8,
+    static let ranges = ["thickness": 1...5, "manualRadius": 0...48, "borderGap": 0...8,
                          "delayMS": 0...500, "slideMS": 100...650, "rollDelayMS": 0...500, "rollMS": 100...650]
     static let styles: [String: MotionStyle] = ["native": .native, "instant": .instant, "smooth": .smooth, "spring": .spring]
     static let colors: [String: Accent] = ["blue": .blue, "mint": .mint, "orange": .orange, "purple": .purple, "pink": .pink]
-    static let fields = flags + ranges.keys.sorted() + ["style","accent","speed","braking","mode","focusCurve"]
+    static let fields = flags + ranges.keys.sorted() + ["style","accent","speed","braking","mode"]
 
     static func validate(_ patch: [String:String]) throws {
         for (key, value) in patch {
             let valid: Bool
             switch key {
-            case "focusCurve": valid = ["follow","native","smooth","spring"].contains(value)
             case "style": valid = styles[value] != nil
             case "accent": valid = colors[value] != nil
             case "speed": valid = Double(value).map { (0.5...1.5).contains($0) } == true
@@ -59,9 +58,6 @@ struct LiveSettings {
             case "speed": p.motionSpeed = Double(value)!
             case "mode": p.writeMode = WriteMode(rawValue: value)!
             case "accent": p.accent = colors[value]!
-            case "focusMS": timing.focusMS = Int(value)
-            case "viewportMS": timing.viewportMS = Int(value)
-            case "focusCurve": timing.focusCurve = value
             case "delayMS": timing.delayMS = Int(value)!
             case "slideMS": timing.slideMS = Int(value)!
             case "rollDelayMS": timing.rollDelayMS = Int(value)!
@@ -77,8 +73,7 @@ struct LiveSettings {
                 "thickness":String(p.thickness), "manualRadius":String(p.manualRadius), "borderGap":String(p.borderGap),
                 "style":styles.first { $0.value == p.motionStyle }!.key, "speed":String(p.motionSpeed),
                 "mode":p.writeMode.rawValue, "accent":colors.first { $0.value == p.accent }!.key,
-                "focusMS":String(timing.focusMS ?? 180), "viewportMS":String(timing.viewportMS ?? 0),
-                "focusCurve":timing.focusCurve ?? "follow", "delayMS":String(timing.delayMS), "slideMS":String(timing.slideMS),
+                "delayMS":String(timing.delayMS), "slideMS":String(timing.slideMS),
                 "rollDelayMS":String(timing.rollDelayMS), "rollMS":String(timing.rollMS), "braking":String(timing.braking)]
     }
 }

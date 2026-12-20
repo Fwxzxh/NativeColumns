@@ -28,10 +28,56 @@ ncwm="$HOME/Applications/NativeColumns.app/Contents/MacOS/NativeColumns"
 - `cacheRefresh` y `scan`: actualización desde WindowServer y escaneo completo, respectivamente. Una actualización fallida puede producir ambas muestras.
 - `focusRead` y `focusApply`: consulta del foco y aplicación inmediata del foco. La segunda no incluye transferencias diferidas.
 - `focusMain`, `focusWrite` y `focusRaise`: operaciones AX dentro de `focusApply`.
+- `menuUpdate`: actualización inicial del indicador durante un desplazamiento por flecha.
 - `tabPreparation`: preparación de los grupos de pestañas sin consultar títulos.
 - `tabTitleRead`: lectura individual de un título al mostrar una barra visible. Puede ocurrir sin pulsar una flecha. El gestor no guarda el texto del título en el diagnóstico.
 
 Salvo `tabTitleRead`, estas etapas corresponden a los atajos de flecha izquierda y derecha. No todas se ejecutan en cada pulsación. No sumes sus percentiles para estimar la latencia total ni el tiempo hasta que la pantalla muestra el movimiento.
+
+### Cadencia de pantalla y barra de menú
+
+Para medir los callbacks sin mover ventanas, usa un solo monitor. El primer comando compila una sonda independiente. El segundo compara uno y dos enlaces de pantalla con la frecuencia predeterminada y con la máxima.
+
+```sh
+swiftc -swift-version 6 -O Scripts/benchmark-display-link.swift -o .build/display-link
+.build/display-link
+```
+
+Como argumento opcional, la sonda acepta un archivo JSON de `telemetry frames`. Solo lee `intervalMs` y `sincePreviousMs`. La frecuencia efectiva es 1000 dividido por el intervalo medio en milisegundos. No mide los píxeles presentados.
+
+Para aislar el indicador de foco, ejecuta esta prueba con la reducción de movimiento desactivada. Aparecerá un icono temporal en la barra. La prueba no registra atajos ni mueve ventanas.
+
+```sh
+NC_MENU_CADENCE=1 swift test -c release --filter measureMenuCadence
+```
+
+La prueba alterna cuatro variantes durante 12 rondas. Cada transición dura aproximadamente 250 ms. El enlace de referencia mide los intervalos entre callbacks de la misma transición.
+
+- `unchanged`: deja el icono inicial sin cambios.
+- `once`: asigna la imagen final una vez.
+- `imageOnly`: ejecuta `MenuFocus` sin publicar las imágenes intermedias en el botón.
+- `animated`: publica la animación completa en un botón real.
+
+Compara `imageOnly` con `animated` para aislar el efecto de actualizar el botón. Esta prueba no reproduce las escrituras AX del gestor.
+
+La prueba aislada conserva la animación anterior. `menuTick` mide el trabajo síncrono del callback. `menuImage` mide la creación de la imagen y `menuAssign` mide la asignación al botón. AppKit puede dibujar la imagen más tarde.
+
+### Prueba de campo: cadencia del indicador de foco
+
+El gestor ahora publica directamente la imagen final del indicador. Las cuatro variantes de la tabla corresponden al experimento anterior. Los límites de 30 y 60 Hz solo afectaban al icono. El gestor ya no admite esas variantes.
+
+Referencia local: Release, macOS 27.2.1, 2560 × 1440 a 165 Hz, `spring`, velocidad 1, modo `async`. Usa la distribución de seis ventanas del protocolo de primer movimiento. Inicia cada variante desde la tercera columna después de una flecha de comprobación. Antes de cada pasada ejecuta `telemetry reset`. Envía `→ → ← ← ← ← → →` con Opción una vez por pasada. Confirma seis desplazamientos y la vuelta al foco original.
+
+Las dos primeras pasadas usan pausas de 450 ms. Agrupa los intervalos `sincePreviousMs` de `telemetry frames` de ambas pasadas. Excluye los valores ausentes entre transiciones. La tercera pasada usa pausas de 550 ms. Mide por separado la posición horizontal de la misma ventana de la tercera columna en WindowServer cada 3 ms aproximadamente.
+
+| Indicador | Callbacks/s | P95 del intervalo (ms) | Cambios de posición por desplazamiento (mediana) | Intervalo de posición (mediana, ms) |
+| --- | ---: | ---: | ---: | ---: |
+| `normal` | 78,14 | 15,30 | 13 | 12,17 |
+| `instant` | 162,57 | 6,11 | 21,5 | 6,13 |
+| `fps60` | 99,95 | 15,69 | 13,5 | 12,12 |
+| `fps30` | 128,55 | 13,84 | 17 | 8,69 |
+
+El sondeo de geometría puede omitir cambios. Ninguna columna mide la frecuencia de presentación de píxeles. No extrapoles estas cifras a otras aplicaciones sin repetir la prueba.
 
 ### Primer movimiento
 
@@ -71,7 +117,18 @@ El script solo lee diagnósticos y guarda resúmenes. No genera pulsaciones. `ca
 | Normal, desde reposo | 36 | 60,61 ms | 73,46 ms |
 | Ráfaga, nuevo destino | 47 | 15,45 ms | 24,76 ms |
 
-La ráfaga también incluye un arranque desde reposo. No lo mezcles con los 47 cambios de destino.
+La ráfaga histórica incluye un arranque desde reposo y 47 cambios de destino. Ahora cada desplazamiento termina antes de ejecutar la siguiente flecha pendiente. La espera en la cola cuenta en `eventToWrite`. No compares las ráfagas nuevas con los tiempos históricos de `retarget`.
+
+### Fotograma puente
+
+Para comparar el arranque desde reposo sin puente, usa `docs/baselines/immediate-normal.json` como referencia en `report`. La referencia `docs/baselines/immediate-burst.json` corresponde a la navegación continua anterior.
+
+El gestor programa un solo intento adicional tras un intervalo de pantalla. El primer callback real, otro destino o la cancelación del movimiento anulan el intento. Si la primera escritura sigue pendiente, el gestor no espera ni reintenta. El puente usa la misma curva y no reinicia el reloj.
+
+- `navigation.bridgeSubmissions`: número de fotogramas puente que enviaron al menos un trabajo de posición. No confirma su presentación en pantalla.
+- `navigation.bridgeBusy`: intentos omitidos porque algún proceso aún tenía trabajo pendiente.
+
+Ambos contadores son acumulativos. No incluyen intentos cancelados antes de ejecutarse. Para medir la continuidad, compara los intervalos entre los tres primeros cambios de posición de la misma ventana. `eventToWrite` solo mide el arranque.
 
 ## Traslado entre escritorios
 

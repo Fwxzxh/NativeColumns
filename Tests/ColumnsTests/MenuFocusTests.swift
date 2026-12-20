@@ -54,11 +54,15 @@ private func glyph(_ focus: UInt32, offset: CGFloat = 0, tabs: Bool = false, com
     let old = #"{"delayMS":120,"slideMS":365,"rollDelayMS":80,"rollMS":200,"braking":0.42}"#
     let decoded = try JSONDecoder().decode(MenuTiming.self, from: Data(old.utf8))
     #expect(decoded.delayMS == 120 && decoded.focusMS == nil && decoded.viewportMS == nil)
+    let legacy = #"{"delayMS":120,"slideMS":365,"rollDelayMS":80,"rollMS":200,"braking":0.42,"focusMS":180,"viewportMS":100,"focusCurve":"smooth"}"#
+    let saved = try JSONDecoder().decode(MenuTiming.self, from: Data(legacy.utf8))
+    #expect(saved.slideMS == 365 && saved.focusMS == 180 && saved.viewportMS == 100 && saved.focusCurve == "smooth")
     let server = AgentServer(readOnly: false)
-    #expect(server.arguments("appearance_set", ["focusMS":"180","viewportMS":"0","focusCurve":"smooth"]) != nil)
-    #expect(server.arguments("appearance_set", ["focusCurve":"bad"]) == nil)
-    #expect(server.arguments("appearance_set", ["viewportMS":"-1"]) == nil)
-    #expect(server.arguments("appearance_set", ["focusMS":"651"]) == nil)
+    #expect(server.arguments("appearance_set", ["slideMS":"365"]) != nil)
+    for (key, value) in ["focusMS":"180", "viewportMS":"0", "focusCurve":"smooth"] {
+        #expect(!LiveSettings.fields.contains(key))
+        #expect(server.arguments("appearance_set", [key:value]) == nil)
+    }
 }
 
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["NC_TEST_MENU"] == "1"))

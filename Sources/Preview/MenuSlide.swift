@@ -144,7 +144,6 @@ struct MenuMotion {
 
 @MainActor final class MenuAnimator {
     private let viewport = CALayer()
-    var presentingSpace: Bool { viewport.superlayer != nil }
     private let diagram = MenuTrack(vertical: false)
     private let number = MenuTrack(vertical: true)
     var motion = MenuMotion()

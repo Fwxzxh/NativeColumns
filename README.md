@@ -34,19 +34,17 @@ Con el gestor abierto, la CLI y MCP leen y actualizan las mismas preferencias qu
 ncwm="$HOME/Applications/NativeColumns.app/Contents/MacOS/NativeColumns"
 "$ncwm" appearance show
 "$ncwm" appearance set delayMS=140 slideMS=380 braking=0.34 rollDelayMS=90 rollMS=220
-"$ncwm" appearance set focusMS=180 viewportMS=0 focusCurve=follow
 "$ncwm" shortcuts show
 "$ncwm" shortcuts set navigator ctrl+alt+k
 "$ncwm" shortcuts reset navigator
 ```
 
+El icono del menú muestra de inmediato el foco, la pestaña activa y la zona visible. Las ventanas y los cambios de escritorio conservan sus animaciones. Si usas un perfil anterior con `appearance set`, elimina `focusMS`, `viewportMS` y `focusCurve` del comando. El gestor conserva esos valores guardados, pero ya no los usa.
+
 | Ajuste | Valores |
 |---|---|
 | `delayMS`, `rollDelayMS` | 0–500 ms desde la llegada estimada del escritorio y desde el inicio del deslizamiento, respectivamente |
 | `slideMS`, `rollMS` | 100–650 ms a velocidad normal |
-| `focusMS` | 0–650 ms para el foco y las pestañas. Por defecto 180 ms. Con 0 el cambio es inmediato |
-| `viewportMS` | Con 0 (predeterminado), la barra inferior sigue el desplazamiento real o usa `focusMS` si no hay desplazamiento. De 1 a 650 ms fija una duración independiente |
-| `focusCurve` | `follow` usa el estilo global. También admite `native`, `smooth` y `spring` |
 | `braking` | 0.32–0.95, coordenada horizontal del segundo punto de control de la curva |
 | `style`, `speed` | native, smooth, spring o instant y multiplicador 0.5–1.5 |
 | `mode` | serial, parallel, adaptive o async |
