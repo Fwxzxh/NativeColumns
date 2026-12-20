@@ -18,8 +18,7 @@ final class Manager: NSObject, ApplicationRuntime {
     private let animation = ScrollAnimation()
     private var steps = NavigationSteps()
     private var cache = NavigationCache<Window>()
-    private var focusWork: DispatchWorkItem?
-    private var expectedFocus: (id: UInt32, deadline: Double)?
+    private let focusScheduler = FocusScheduler()
     private var diagramFrames: [UInt64:[UInt32:CGRect]] = [:]
     private var layouts: [UInt64: Strip] = [:]
     private var journal = Journal()
@@ -86,16 +85,14 @@ final class Manager: NSObject, ApplicationRuntime {
     private var spaceGeneration = 0
     private var spaceSync: DispatchWorkItem?
     private var spaceFocus = SpaceFocus()
-    private var returnWork: DispatchWorkItem?
-    private var firstWindowWork: DispatchWorkItem?
     private var lastIDs: [UInt32] = []
     private var lastSpace: UInt64?
 
     private var activity: RuntimeActivity {
         RuntimeActivity(movingWindow: movingWindow, switchingSpace: spaceSync != nil,
                         animating: animation.isRunning, pendingHandoff: animation.handoff != nil,
-                        focus: focusWork?.isCancelled == false, layout: layoutWork.isPending,
-                        scan: scanRetry.isPending, returnFocus: returnWork?.isCancelled == false)
+                        focus: focusScheduler.changePending, layout: layoutWork.isPending,
+                        scan: scanRetry.isPending, returnFocus: focusScheduler.recoveryPending)
     }
 
     func start(onQuit: @escaping () -> Void) throws(StartupError) {
@@ -335,8 +332,7 @@ final class Manager: NSObject, ApplicationRuntime {
         spaceGeneration &+= 1
         let generation = spaceGeneration
         monitor.syncMenuSpace()
-        firstWindowWork?.cancel()
-        returnWork?.cancel()
+        focusScheduler.cancelAll()
         let entering = notification.name == NSWorkspace.activeSpaceDidChangeNotification
         if entering { Navigator.dismissIfOpen() }
         let began = ProcessInfo.processInfo.systemUptime
@@ -347,9 +343,6 @@ final class Manager: NSObject, ApplicationRuntime {
         hotkeys.unregister(.toggleFloating)
         monitor.preferences.spaces = SpaceInfo.list()
         layoutWork.cancel()
-        focusWork?.cancel()
-        focusWork = nil
-        expectedFocus = nil
         cache.invalidate()
         animation.cancel()
         navigation(false)
@@ -369,38 +362,33 @@ final class Manager: NSObject, ApplicationRuntime {
 
     // WindowServer and AX can settle at different times after Mission Control.
     // Retry briefly if the overlay is still visible or the target isn't ready.
-    private func checkReturnFocus(_ space: UInt64, began: TimeInterval, attempt: Int = 0) {
+    private func checkReturnFocus(_ space: UInt64, began: TimeInterval) {
         let generation = spaceGeneration
-        let work = DispatchWorkItem { [weak self] in
-            guard let self, generation == self.spaceGeneration else { return }
-            self.returnWork = nil
+        focusScheduler.recover(.spaceReturn) { [weak self] in
+            guard let self, generation == self.spaceGeneration else { return .stop }
             guard !self.movingWindow, AXIsProcessTrusted(),
                   let desktop = Desktop.current(), desktop.id == space,
                   let layout = self.layouts[space], !self.animation.isRunning,
-                  NSEvent.pressedMouseButtons == 0 else { return }
+                  NSEvent.pressedMouseButtons == 0 else { return .stop }
             let reading = Window.focusReading()
             var focused: UInt32?
             if case let .window(id) = reading {
-                if layout.order.contains(id), desktop.contains(id) { return }
+                if layout.order.contains(id), desktop.contains(id) { return .stop }
                 focused = id
             }
-            @MainActor func retry() {
-                if attempt < 3 { self.checkReturnFocus(space, began: began, attempt: attempt + 1) }
-            }
-            guard reading != .unavailable, let visible = Window.visibleIDs() else { retry(); return }
-            if let focused, visible.contains(focused) { retry(); return }
+            guard reading != .unavailable, let visible = Window.visibleIDs() else { return .retry }
+            if let focused, visible.contains(focused) { return .retry }
             let members = Set(layout.order)
             let windows = Window.scan(desktop).filter { members.contains($0.id) }
-            guard Desktop.currentID() == space else { return }
+            guard Desktop.currentID() == space else { return .stop }
             guard let target = self.spaceFocus.recovery(in: space, live: windows.map(\.record),
                                                        focused: focused, visible: visible),
-                  let selected = windows.first(where: { $0.id == target.id }) else { retry(); return }
+                  let selected = windows.first(where: { $0.id == target.id }) else { return .retry }
             guard Window.focusReading() == reading, desktop.contains(target.id), Desktop.currentID() == space,
-                  generation == self.spaceGeneration, Self.noClick(since: began) else { return }
+                  generation == self.spaceGeneration, Self.noClick(since: began) else { return .stop }
             self.activateWindow(selected, reason: "spaceReturn")
+            return .stop
         }
-        returnWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? 0.18 : 0.32), execute: work)
     }
 
     // Some apps retain a closed NSWindow and send no AX destruction notification.
@@ -438,11 +426,8 @@ final class Manager: NSObject, ApplicationRuntime {
 
     // After closing its last window an app can stay active with no key window.
     // Only hand off focus if the same app (or an empty Finder desktop) still owns it.
-    private func recoverAfterClose(_ closed: SavedWindow, target: Window, began: TimeInterval,
-                                   attempt: Int = 0) {
-        returnWork?.cancel()
-        let work = DispatchWorkItem { [weak self] in
-            self?.returnWork = nil
+    private func recoverAfterClose(_ closed: SavedWindow, target: Window, began: TimeInterval) {
+        focusScheduler.recover(.windowClosed) { [weak self] in
             guard let self, !self.movingWindow, self.spaceSync == nil,
                   self.lastSpace == closed.space,
                   self.lastIDs.first == target.id || self.lastIDs.first == closed.id,
@@ -451,11 +436,11 @@ final class Manager: NSObject, ApplicationRuntime {
                   owner.processIdentifier == closed.pid || owner.bundleIdentifier == "com.apple.finder",
                   NSEvent.pressedMouseButtons == 0,
                   CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDown)
-                    > ProcessInfo.processInfo.systemUptime - began else { return }
+                    > ProcessInfo.processInfo.systemUptime - began else { return .stop }
             let reading = Window.focusReading()
-            if case let .window(id) = reading, id != closed.id { return }
+            if case let .window(id) = reading, id != closed.id { return .stop }
             guard let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0)
-                    as? [[String: Any]] else { return }
+                    as? [[String: Any]] else { return .stop }
             let visible = Set(rows.compactMap { $0["kCGWindowNumber"] as? UInt32 })
             let ownerHasWindow = rows.contains { row in
                 row["kCGWindowOwnerPID"] as? pid_t == owner.processIdentifier
@@ -472,14 +457,11 @@ final class Manager: NSObject, ApplicationRuntime {
                 } && Window.hasNoWindows(closed.pid)
             guard (reading != .unavailable || !ownerHasWindow),
                   !visible.contains(closed.id) || relinquished, visible.contains(target.id) else {
-                if attempt < 3 {
-                    self.recoverAfterClose(closed, target: target, began: began, attempt: attempt + 1)
-                }
-                return
+                return .retry
             }
             guard let desktop = Desktop.current(), desktop.id == closed.space,
                   desktop.contains(target.id), !target.app.isTerminated, !target.app.isHidden,
-                  Window.focusReading() == reading, NSWorkspace.shared.frontmostApplication == owner else { return }
+                  Window.focusReading() == reading, NSWorkspace.shared.frontmostApplication == owner else { return .stop }
             self.activateWindow(target, reason: "closeRecovery")
             if Window.focusedID() == target.id {
                 self.spaceFocus.remember(target.record)
@@ -487,14 +469,13 @@ final class Manager: NSObject, ApplicationRuntime {
             }
             // Reconcile once more after any in-flight resize, even when activation was asynchronous.
             self.enqueue(after: 320)
+            return .stop
         }
-        returnWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + (attempt == 0 ? 0 : 0.09), execute: work)
     }
 
     @objc private func applicationActivated(_ note: Notification) {
         monitor.syncMenuSpace()
-        firstWindowWork?.cancel()
+        focusScheduler.cancelFirstWindow()
         guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
               app.activationPolicy == .regular, !managedOwners.contains(app.processIdentifier),
               let space = lastSpace, Desktop.currentID() == space, layouts[space] != nil,
@@ -508,41 +489,29 @@ final class Manager: NSObject, ApplicationRuntime {
 
     // A process can activate before registering its AX observer or even before creating
     // a window. Only poll the focused ID briefly, and stop as soon as it joins the strip.
-    private func checkFirstWindow(_ app: NSRunningApplication, space: UInt64, attempt: Int = 0) {
-        let delays = [32, 32, 32, 40, 40, 48, 48, 48, 48, 48, 48, 60, 90, 140, 220, 280]
-        guard attempt < delays.count else { return }
-        let work = DispatchWorkItem { [weak self] in
+    private func checkFirstWindow(_ app: NSRunningApplication, space: UInt64) {
+        focusScheduler.awaitFirstWindow { [weak self] in
             guard let self, app.isActive, !app.isTerminated, self.lastSpace == space,
-                  self.layouts[space] != nil, Desktop.currentID() == space, AXIsProcessTrusted() else { return }
+                  self.layouts[space] != nil, Desktop.currentID() == space, AXIsProcessTrusted() else { return .stop }
             if let id = Window.focusedID() {
-                if self.lastIDs.contains(id) || self.monitor.exception(space, id) { return }
+                if self.lastIDs.contains(id) || self.monitor.exception(space, id) { return .stop }
                 self.run(nil)
-                if self.lastIDs.contains(id) { return }
+                if self.lastIDs.contains(id) { return .stop }
             }
-            self.checkFirstWindow(app, space: space, attempt: attempt + 1)
+            return .retry
         }
-        firstWindowWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delays[attempt]), execute: work)
     }
 
     private func focusChanged(after delay: Int = 24) {
-        focusWork?.cancel()
-        focusWork = nil
-        guard !layouts.isEmpty else { return }
-        let work = DispatchWorkItem { [weak self] in
+        focusScheduler.changed(after: delay, hasLayouts: !layouts.isEmpty) { [weak self] in
             guard let self else { return }
-            self.focusWork = nil
-            if let expected = self.expectedFocus, ProcessInfo.processInfo.systemUptime < expected.deadline,
-               self.lastSpace == Desktop.currentID(), Window.focusedID() == expected.id {
+            if focusScheduler.confirmed(now: ProcessInfo.processInfo.systemUptime,
+                                        sameSpace: lastSpace == Desktop.currentID(), focused: Window.focusedID()) {
                 Performance.shared.confirmations += 1
-                self.expectedFocus = nil
-                return
+            } else {
+                run(nil)
             }
-            self.expectedFocus = nil
-            self.run(nil)
         }
-        focusWork = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay), execute: work)
     }
 
     @objc private func schedule() {
@@ -589,15 +558,14 @@ final class Manager: NSObject, ApplicationRuntime {
     }
 
     private func restore(_ desktop: Desktop, _ windows: [Window]) {
-        returnWork?.cancel()
+        focusScheduler.cancelRecovery()
         spaceFocus.clear(desktop.id)
         scanRetry.cancel()
         scan.resetObservation()
         snapshot(desktop.id)
         hotkeys.unregister(.toggleFloating)
         cache.invalidate()
-        expectedFocus = nil
-        focusWork?.cancel()
+        focusScheduler.cancelChange()
         animation.cancel()
         navigation(false)
         monitor.tabs.clear()
@@ -944,7 +912,7 @@ final class Manager: NSObject, ApplicationRuntime {
     }
 
     private func raise(_ selected: Window, activate: Bool, reason: String, arrow: Bool = false) {
-        if activate { expectedFocus = (selected.id, ProcessInfo.processInfo.systemUptime + 0.20) }
+        if activate { focusScheduler.expect(selected.id, now: ProcessInfo.processInfo.systemUptime) }
         applyFocus(selected, activate: activate, reason: reason, arrow: arrow)
     }
 
@@ -984,7 +952,7 @@ final class Manager: NSObject, ApplicationRuntime {
     private func activateWindow(_ selected: Window, reason: String) {
         animation.onArrival = nil
         animation.handoff = nil
-        expectedFocus = nil
+        focusScheduler.cancelChange()
         applyFocus(selected, activate: true, reason: reason)
         focusChanged()
         monitor.schedule()
@@ -1064,8 +1032,7 @@ extension Manager {
         animation.cancel()
         cache.invalidate()
         layoutWork.cancel()
-        focusWork?.cancel()
-        expectedFocus = nil
+        focusScheduler.cancelChange()
         movingWindow = true
         keyboard.message = "Enviando al escritorio \(info.number)…"
         return transfer.request(record, app: app, from: desktop, to: info) { [weak self] outcome in
