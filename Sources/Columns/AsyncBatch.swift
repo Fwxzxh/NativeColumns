@@ -12,6 +12,11 @@ import os
     public func isBusy(_ pid: Int32) -> Bool { active.contains(pid) }
     public var isEmpty: Bool { active.isEmpty }
 
+    // Completed batches remain active until the main actor collects them.
+    public var hasUnfinishedWork: Bool {
+        finished.withLock { $0.count } < active.count
+    }
+
     public func submit(_ jobs: [Job], pid: (Job) -> Int32,
                        perform: @escaping @Sendable (Job) -> Output) -> Int {
         let batches = Dictionary(grouping: jobs, by: pid)

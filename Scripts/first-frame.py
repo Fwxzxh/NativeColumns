@@ -67,6 +67,10 @@ def report(data, other=None):
                 if a['count'] and b['count']:
                     line += ' | ' + ' '.join(f'{b[k] - a[k]:+7.2f}' for k in ('median', 'p95'))
             print(line)
+    for label, data_set in [('baseline' if other else 'capture', data), ('candidate', other)]:
+        if data_set and 'bridgeSubmissions' in data_set['navigation']:
+            nav = data_set['navigation']
+            print(f"{label} bridge: {nav['bridgeSubmissions']} submitted, {nav['bridgeBusy']} busy")
 
 
 if __name__ == '__main__':

@@ -14,6 +14,7 @@ final class ScrollAnimation: NSObject {
 
     private var link: CADisplayLink?
     private var clock = SlideClock()
+    private let bridgeWork = DeferredWork()
     private var desktop: Desktop?
     private var slides: [Slide] = []
     private var progress: Double = 0
@@ -56,6 +57,7 @@ final class ScrollAnimation: NSObject {
         onHandoffCancelled?()
     }
 
+    var onArrival: (() -> Void)?
     var onHandoffCancelled: (() -> Void)?
     var onHandoff: ((Handoff) -> Void)?
     var menuProgress: ((Double) -> Void)?
@@ -63,10 +65,12 @@ final class ScrollAnimation: NSObject {
     var isRunning: Bool { link != nil }
 
     private func finish() {
+        let arrival = onArrival
         let pending = handoff
         Performance.shared.finish()
         cancel()
         if let pending { onHandoff?(pending) }
+        arrival?()
     }
 
     // Only an interruption must fence outstanding writes before another layout
@@ -76,6 +80,8 @@ final class ScrollAnimation: NSObject {
     }
 
     func cancel() {
+        onArrival = nil
+        bridgeWork.cancel()
         drain()
         handoff = nil
         Performance.shared.abort()
@@ -93,6 +99,8 @@ final class ScrollAnimation: NSObject {
     func apply(_ windows: [Window], frames: [UInt32: CGRect], desktop: Desktop,
                travel: CGFloat, reflow: Bool, arrivals: Set<UInt32>,
                opening: UInt32?, style: MotionStyle, speed: Double, mode: WriteMode, eventTime: Double?) {
+        onArrival = nil
+        bridgeWork.cancel()
         drain()
         // A replacement animation owns its own focus destination.
         handoff = nil
@@ -190,6 +198,27 @@ final class ScrollAnimation: NSObject {
         let now = CACurrentMediaTime()
         guard let elapsed = clock.start(event: event, now: now, duration: timing.duration) else { return }
         Performance.shared.firstFrame.tick(at: now, immediate: true)
+        if 2 * elapsed < timing.duration {
+            bridgeWork.schedule(after: .nanoseconds(Int((elapsed * 1e9).rounded(.up)))) { [weak self] in
+                self?.bridgeFirstFrame()
+            }
+        }
+        renderStartup(elapsed: elapsed, desktop: desktop)
+    }
+
+    private func bridgeFirstFrame() {
+        guard let desktop, link != nil, mode == .async, NSEvent.pressedMouseButtons == 0,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        guard !workers.hasUnfinishedWork else {
+            Performance.shared.bridgeBusy += 1
+            return
+        }
+        guard let elapsed = clock.bridge(at: CACurrentMediaTime()) else { return }
+        renderStartup(elapsed: elapsed, desktop: desktop)
+        if !workers.isEmpty { Performance.shared.bridgeSubmissions += 1 }
+    }
+
+    private func renderStartup(elapsed: Double, desktop: Desktop) {
         let done = render(elapsed: elapsed, desktop: desktop, immediate: false)
         guard link != nil else { return }
         menuProgress?(progress)
@@ -201,7 +230,10 @@ final class ScrollAnimation: NSObject {
         guard let desktop else { cancel(); return }
         let now = CACurrentMediaTime()
         let first = clock.isFirstCallback
-        if first { Performance.shared.firstFrame.tick(at: now) }
+        if first {
+            bridgeWork.cancel()
+            Performance.shared.firstFrame.tick(at: now)
+        }
         let immediate = NSEvent.pressedMouseButtons != 0 || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let sample = clock.sample(timestamp: display.timestamp, target: max(now, display.targetTimestamp))
         let elapsed = immediate ? timing.duration : sample

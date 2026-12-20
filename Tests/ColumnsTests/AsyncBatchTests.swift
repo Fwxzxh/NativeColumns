@@ -18,6 +18,7 @@ import Testing
     while ready.isEmpty && DispatchTime.now() < deadline { ready = batch.collect() }
     #expect(ready.map { $0.1 } == [20])
     #expect(!batch.isEmpty)
+    #expect(batch.hasUnfinishedWork)
     let busy = batch.submit([12,13,21], pid: { Int32($0 / 10) }) { $0 }
     #expect(busy == 2)
     gate.signal()
@@ -25,7 +26,12 @@ import Testing
     #expect(rest.filter { $0 < 20 } == [10,11])
     #expect(rest.contains(21))
     #expect(batch.isEmpty)
+    #expect(!batch.hasUnfinishedWork)
     _ = batch.submit([19], pid: { _ in 1 }) { $0 }
+    let completed = DispatchTime.now() + 2
+    while batch.hasUnfinishedWork && DispatchTime.now() < completed {}
+    #expect(!batch.hasUnfinishedWork)
+    #expect(!batch.isEmpty)
     #expect(batch.collect(wait: true).map { $0.1 } == [19])
     #expect(batch.collect().isEmpty)
 }

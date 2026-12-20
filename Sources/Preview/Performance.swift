@@ -7,6 +7,7 @@ final class Performance {
     static let shared = Performance()
     enum Stage: String, CaseIterable {
         case focusMain, focusWrite, focusRaise
+        case menuUpdate
         case drain, cacheRefresh, scan, focusRead, focusApply, tabPreparation, tabTitleRead
     }
 
@@ -35,6 +36,8 @@ final class Performance {
     private var start: Double?
     private var awaitingMove = false
     private var flush: DispatchWorkItem?
+    var bridgeSubmissions = 0
+    var bridgeBusy = 0
     var hits = 0
     var scans = 0
     var skipped = 0
@@ -86,6 +89,7 @@ final class Performance {
     private func save() {
         let data: [String: Any] = [
             "firstFrameMs": firstFrame.summary, "immediateStarts": firstFrame.immediateWrites,
+            "bridgeSubmissions": bridgeSubmissions, "bridgeBusy": bridgeBusy,
             "stagesMs": stageSummary,
             "queueMs": dispatch.summary, "handlerMs": handler.summary,
             "firstPositionWriteMs": movement.summary, "finishedMs": completed.summary,

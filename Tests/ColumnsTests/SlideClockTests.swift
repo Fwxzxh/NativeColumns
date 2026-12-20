@@ -46,3 +46,38 @@ import Testing
     #expect(frames.summary["idle"]?["eventToWrite"]?["median"] == 500)
     #expect(frames.summary["idle"]?["tickToWrite"]?["median"] == 250)
 }
+
+@Test func bridgeAdvancesOnceWithoutReplacingTheFirstDisplayCallback() {
+    for rate in [60, 120] {
+        let interval = 1 / Double(rate)
+        var clock = SlideClock()
+        clock.arm(event: 1, framesPerSecond: rate)
+        _ = clock.start(event: 1, now: 2, duration: 0.25)
+        #expect(clock.bridge(at: 2 + interval) == 2 * interval)
+        #expect(clock.bridge(at: 2 + 1.5 * interval) == nil)
+        #expect(clock.isFirstCallback)
+        #expect(clock.sample(timestamp: 2, target: 2 + 1.5 * interval) == 2 * interval)
+        #expect(!clock.isFirstCallback)
+        #expect(clock.sample(timestamp: 2.1, target: 2.125) == 0.125)
+    }
+}
+
+@Test func displayCallbackOrNewDestinationSupersedesBridge() {
+    var clock = SlideClock()
+    clock.arm(event: 1, framesPerSecond: 60)
+    _ = clock.start(event: 1, now: 2, duration: 0.25)
+    _ = clock.sample(timestamp: 2, target: 2.016)
+    #expect(clock.bridge(at: 2.020) == nil)
+    clock = SlideClock()
+    #expect(clock.bridge(at: 2.020) == nil)
+}
+
+@Test func bridgeRejectsEarlyLateAndFinalSamples() {
+    for (delay, duration) in [(0.005, 0.25), (0.040, 0.25), (0.020, 0.030)] {
+        var clock = SlideClock()
+        clock.arm(event: 1, framesPerSecond: 60)
+        _ = clock.start(event: 1, now: 2, duration: duration)
+        #expect(clock.bridge(at: 2 + delay) == nil)
+        #expect(clock.sample(timestamp: 2, target: 2.020) < 0.021)
+    }
+}

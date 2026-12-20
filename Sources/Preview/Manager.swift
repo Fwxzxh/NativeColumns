@@ -16,6 +16,7 @@ final class Manager: NSObject, ApplicationRuntime {
     private var watchingKeys: Timer?
     private var focusWatch: Timer?
     private let animation = ScrollAnimation()
+    private var steps = NavigationSteps()
     private var cache = NavigationCache<Window>()
     private var focusWork: DispatchWorkItem?
     private var expectedFocus: (id: UInt32, deadline: Double)?
@@ -223,9 +224,7 @@ final class Manager: NSObject, ApplicationRuntime {
             let timestamp = received - max(0, GetCurrentEventTime() - GetEventTime(event))
             MainActor.assumeIsolated {
                 if command == .left || command == .right {
-                    manager.run(command, eventTime: timestamp)
-                    Performance.shared.record(event: timestamp, received: received)
-                    manager.animation.startFirstFrame(for: timestamp)
+                    manager.arrow(command, event: timestamp, received: received)
                 } else { manager.run(command) }
             }
             return noErr
@@ -233,6 +232,33 @@ final class Manager: NSObject, ApplicationRuntime {
         guard status == noErr else { return false }
         _ = register(Shortcut.global)
         return true
+    }
+
+    private func arrow(_ command: Command, event: Double, received: Double) {
+        if animation.onArrival != nil, let space = lastSpace, let strip = layouts[space] {
+            steps.append(command, event: event, space: space, strip: strip)
+            return
+        }
+        steps = NavigationSteps()
+        performArrow(command, event: event, received: received)
+    }
+
+    private func performArrow(_ command: Command, event: Double, received: Double,
+                              step: NavigationSteps.Step? = nil) {
+        run(command, eventTime: event, step: step)
+        Performance.shared.record(event: event, received: received)
+        animation.startFirstFrame(for: event)
+    }
+
+    private func continueNavigation() {
+        // A visible neighbor can take focus without starting another slide.
+        while let space = lastSpace, let step = steps.next(space: space, focus: layouts[space]?.current) {
+            guard spaceSync == nil, !movingWindow, Self.noClick(since: step.event) else { break }
+            performArrow(step.command, event: step.event, received: ProcessInfo.processInfo.systemUptime, step: step)
+            if animation.isRunning { return }
+            guard layouts[space]?.current == step.to else { break }
+        }
+        steps = NavigationSteps()
     }
 
     private func register(_ bindings: [Shortcut]) -> Bool {
@@ -247,6 +273,7 @@ final class Manager: NSObject, ApplicationRuntime {
     }
 
     func navigation(_ enabled: Bool, refresh: Bool = false) {
+        if !enabled { animation.onArrival = nil }
         guard let failed = hotkeys.updateNavigation(enabled, refresh: refresh, reserved: keyboard.system.reserved,
                                                     resolve: { keyboard.resolved($0) }) else { return }
         if enabled { publishConflicts(failed, for: Shortcut.navigation) }
@@ -586,7 +613,9 @@ final class Manager: NSObject, ApplicationRuntime {
         _ = save()
     }
 
-    private func run(_ command: Command?, retry: Int = 0, eventTime: Double? = nil, fading: UInt32? = nil, floatingTarget: SavedWindow? = nil) {
+    private func run(_ command: Command?, retry: Int = 0, eventTime: Double? = nil, step: NavigationSteps.Step? = nil,
+                     fading: UInt32? = nil, floatingTarget: SavedWindow? = nil) {
+        if command != nil && eventTime == nil { animation.onArrival = nil }
         if command == .navigator { Navigator.shared.toggle(); return }
         if command == .settings {
             monitor.togglePanel()
@@ -600,6 +629,7 @@ final class Manager: NSObject, ApplicationRuntime {
             if command != nil { NSSound.beep() }
             return
         }
+        if let step, step.space != desktop.id { return }
         if command == .toggleLayout {
             run(layouts[desktop.id] == nil ? .tile : .restore)
             return
@@ -745,6 +775,7 @@ final class Manager: NSObject, ApplicationRuntime {
         let ids = windows.map(\.id)
         guard let first = ids.first else { navigation(false); return }
         let focused = stats.measure(.focusRead, enabled: arrow) { Window.focusedID() }
+        if let step, focused != step.from { return }
         let eligible = focused.map { ids.contains($0) } ?? false
         let reflow = command == nil && lastSpace == desktop.id && layouts[desktop.id] != nil
             && Set(lastIDs) != Set(ids)
@@ -807,6 +838,7 @@ final class Manager: NSObject, ApplicationRuntime {
                 if command == .toggleTabs { NSSound.beep() }
                 return
             }
+            if let step, next != step.to { return }
             focus = next
         }
         let oldOffset = strip.offset
@@ -845,7 +877,12 @@ final class Manager: NSObject, ApplicationRuntime {
         animation.apply(participants, frames: frames, desktop: desktop, travel: travel, reflow: reflow, arrivals: arrivals,
                         opening: opening, style: animate ? config.motionStyle : .instant, speed: config.motionSpeed, mode: config.writeMode,
                         eventTime: eventTime)
-        if animation.isRunning, !reflow { monitor.scrollMenu(desktop, focus: focus) }
+        if arrow, animation.isRunning {
+            animation.onArrival = { [weak self] in self?.continueNavigation() }
+        }
+        if animation.isRunning, !reflow {
+            stats.measure(.menuUpdate, enabled: arrow) { monitor.scrollMenu(desktop, focus: focus) }
+        }
         // Mail can spend hundreds of milliseconds resigning key status. Its
         // synchronous AX position writes must finish before deactivation.
         if eligible, command != nil, command != .tile, focus != actual, animation.isRunning,
@@ -946,6 +983,7 @@ final class Manager: NSObject, ApplicationRuntime {
     }
 
     private func activateWindow(_ selected: Window, reason: String) {
+        animation.onArrival = nil
         animation.handoff = nil
         expectedFocus = nil
         applyFocus(selected, activate: true, reason: reason)
