@@ -663,51 +663,23 @@ final class Manager: NSObject, ApplicationRuntime {
         if command == nil {
             if lastSpace == desktop.id && ids == lastIDs && lastIDs.first == front { return }
         }
-        let widths = fromCache ? [:] : Dictionary(uniqueKeysWithValues: windows.compactMap { window in
-            window.initialWidth.map { (window.id, $0) }
-        })
-        var recalled = returning ? journal.snapshots?[desktop.id]?.recall(windows.map(\.record), initialWidths: widths) : nil
-        if returning && journal.snapshots?[desktop.id] == nil && !journal.entries.isEmpty {
-            let sizes = Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0.minimum) })
-            recalled = journal.resume(windows.map(\.record), in: desktop.area, minimums: sizes)
+        let planner = LayoutPlanner(space: desktop.id, area: desktop.area, gaps: settings.gaps,
+                                    layout: layouts[desktop.id], journal: journal)
+        let plan = planner.plan(command: command, from: front, expected: step?.to,
+                                newArrival: reflow && eligible && !lastIDs.contains(front),
+                                cachedFrames: discovery.cache.frames, live: windows.map(\.record),
+                                initialWidths: Dictionary(uniqueKeysWithValues: windows.compactMap { window in
+                                    window.initialWidth.map { (window.id, $0) }
+                                }), minimums: Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0.minimum) })) { strip, records in
+            scans.reinsert(in: &strip, space: desktop.id, live: records, now: ProcessInfo.processInfo.systemUptime)
         }
-        var strip = layouts[desktop.id] ?? recalled ?? Strip()
-        let initial = layouts[desktop.id] == nil
-            ? windows.sorted { $0.record.frame.minX < $1.record.frame.minX }.map(\.id) : ids
-        var focus = recalled?.current ?? front
-        var opening: UInt32?
-        if !fromCache {
-            scans.reinsert(in: &strip, space: desktop.id, live: windows.map(\.record),
-                          now: ProcessInfo.processInfo.systemUptime)
-            if reflow, eligible, !lastIDs.contains(focus),
-               let arrival = windows.first(where: { $0.id == focus }),
-               journal.original(for: arrival.record) == nil {
-                if !strip.order.contains(focus) { opening = focus }
-                strip.insertOpening(focus, initialWidth: widths[focus])
-            }
-            strip.update(windows: initial, focused: focus, initialWidths: widths)
+        guard let plan else {
+            if command == .toggleTabs { NSSound.beep() }
+            return
         }
-        let gaps = settings.gaps
-        let area = gaps.container(desktop.area)
-        // Arrow-only navigation keeps its existing fast path.
-        lazy var minimums = Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0.minimum) })
-        if let command, command != .tile {
-            guard let next = strip.navigate(command, from: front, area: area,
-                                            minimums: fromCache ? [:] : minimums, gap: gaps.spacing) else {
-                if command == .toggleTabs { NSSound.beep() }
-                return
-            }
-            if let step, next != step.to { return }
-            focus = next
-        }
-        let oldOffset = strip.offset
-        let frames: [UInt32: CGRect]
-        if let prior = discovery.cache.frames,
-           let shifted = strip.translating(prior, focus: focus, in: area, gap: gaps.spacing) {
-            frames = shifted
-        } else {
-            frames = strip.allFrames(in: area, minimums: minimums, focus: focus, gap: gaps.spacing)
-        }
+        let strip = plan.strip
+        let focus = plan.focus
+        let frames = plan.frames
         let participants = windows.filter { frames[$0.id] != nil }
         guard let selected = participants.first(where: { $0.id == focus }),
               desktop.isCurrent else { return }
@@ -730,11 +702,11 @@ final class Manager: NSObject, ApplicationRuntime {
         lastIDs = [focus] + ids.filter { $0 != focus }
         if !fromCache { observe(windows, floating: floating) }
         watchFocus(ids.count > 1 ? selected : nil)
-        let travel = oldOffset - strip.offset
+        let travel = plan.travel
         let animate = command != .tile && (reflow || travel != 0 || animation.isRunning)
         let config = monitor.preferences
         animation.apply(participants, frames: frames, desktop: desktop, travel: travel, reflow: reflow, arrivals: arrivals,
-                        opening: opening, style: animate ? config.motionStyle : .instant, speed: config.motionSpeed, mode: config.writeMode,
+                        opening: plan.opening, style: animate ? config.motionStyle : .instant, speed: config.motionSpeed, mode: config.writeMode,
                         eventTime: eventTime)
         if arrow, animation.isRunning {
             animation.onArrival = { [weak self] in self?.continueNavigation() }
@@ -750,7 +722,7 @@ final class Manager: NSObject, ApplicationRuntime {
            source.record.pid != selected.record.pid {
             animation.handoff = .init(source: source.record, destination: selected,
                                       began: eventTime ?? ProcessInfo.processInfo.systemUptime)
-        } else if eligible || recalled?.current == selected.id {
+        } else if eligible || plan.recalledFocus == selected.id {
             spaceFocus.remember(selected.record)
         }
         stats.measure(.tabPreparation, enabled: arrow) {
