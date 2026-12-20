@@ -1,39 +1,39 @@
-# Estado del proyecto
+# Roadmap
 
-El [historial](../CHANGELOG.md) enumera lo entregado. La prioridad es que el cambio de foco y de modo sea predecible en los escritorios nativos. Estas tareas son propuestas abiertas.
+Our priority is predictable focus and layout changes in native macOS Spaces. The [changelog](../CHANGELOG.md) lists what shipped. Unchecked items are proposals.
 
-## Estabilidad y experiencia de uso
+## Stability and usability
 
-- [x] Verificar el retorno de foco y la colocación con distintas apps al cerrar, minimizar, ocultar y restaurar.
-- [x] Probar cambios rápidos de Space y foco en Mission Control, además de las simulaciones del motor.
-- [ ] Verificar con el teclado físico los atajos de traslado al escritorio anterior y siguiente. El envío desde el panel y la CLI se comprobó en macOS 27.3.
-- [ ] Comprobar la regla actual de Bitwarden cuando Ardia vuelva a solicitar una passkey.
-- [ ] Validar las reglas en macOS con ventanas normales y auxiliares de una misma app, cambios de título y excepciones manuales.
+- [x] Verify focus and window placement across apps after closing, minimizing, hiding, and restoring windows.
+- [x] Test rapid Space and focus changes in Mission Control in addition to engine simulations.
+- [ ] Test the shortcuts for sending windows to the previous and next Spaces with a physical keyboard. Panel and CLI transfers worked on macOS 27.3.
+- [ ] Verify the current Bitwarden rule the next time Ardia requests a passkey.
+- [ ] Test rules on macOS with standard and auxiliary windows from the same app, title changes, and manual overrides.
 
-## Pestañas por columna
+## Tabs within columns
 
-- [ ] Validar ⌘Tab, el Dock, Mission Control y cambios de Space con varias columnas de pestañas en aplicaciones reales.
-- [ ] Evaluar la transparencia de Ghostty sobre otra ventana sin minimizarla ni ocultar la aplicación.
-- [ ] Probar los mínimos de altura al cambiar la resolución y el tamaño del Dock.
+- [ ] Test ⌘Tab, the Dock, Mission Control, and Space changes with multiple tabbed columns in real apps.
+- [ ] Evaluate Ghostty transparency over another window without minimizing that window or hiding its app.
+- [ ] Test minimum heights after changes to display resolution and Dock size.
 
-## Fiabilidad
+## Reliability
 
-- [ ] Probar cierres, minimización, ventanas ocultas y cambios rápidos entre Spaces mientras una ventana está separada. Verificar que ninguna ventana quede fuera de alcance.
-- [ ] Limpiar automáticamente las entradas de procesos terminados sin eliminar referencias de ventanas ocultas o de otros escritorios.
-- [ ] Probar la combinación de tamaños mínimos, pilas y márgenes extremos. Avisar cuando una app rechace su nuevo tamaño.
-- [ ] Detectar fallos al guardar y mostrar una explicación y una opción de recuperación en el panel.
-- [ ] Comparar latencia y uso de CPU con los perfiles anteriores en sesiones largas de cambios de foco.
+- [ ] Test window closures, minimization, hidden windows, and rapid Space changes with a detached window. Verify that all windows remain accessible.
+- [ ] Remove entries for terminated processes automatically. Keep references to hidden windows and windows on other Spaces.
+- [ ] Test minimum sizes and stacked windows with extreme margins. Warn the user if an app rejects its new size.
+- [ ] Detect save failures. Show the cause and a recovery option in the panel.
+- [ ] Compare latency and CPU usage in long focus-switching sessions with previous profiles.
 
-## Instalación y mantenimiento
+## Installation and maintenance
 
-- [x] [Firma estable por Mac](SIGNING.md) y continuidad de Accesibilidad comprobada con dos compilaciones distintas.
-- [x] Automatizar compilación y pruebas en macOS con GitHub Actions.
-- [ ] Añadir pruebas de integración con ventanas de prueba y capturas reproducibles de las siete secciones.
-- [ ] Definir licencia y revisar atribuciones antes de distribuir una versión pública.
+- [x] Verify [stable signing per Mac](SIGNING.md) and Accessibility access across two different builds.
+- [x] Automate builds and tests on macOS with GitHub Actions.
+- [ ] Add integration tests with test windows and reproducible screenshots of all seven sections.
+- [ ] Choose a license and review attribution before a public release.
 
-## Funciones por evaluar
+## Features to evaluate
 
-- [ ] Definir el comportamiento al conectar o retirar un segundo monitor.
-- [x] Permitir personalizar atajos y mostrar conflictos individuales.
-- [x] Exponer apariencia y movimiento a través de la interfaz de comandos y la skill.
-- [ ] Evaluar la restauración tras reabrir apps sin confundir documentos distintos.
+- [ ] Define how NativeColumns handles connection and removal of a second display.
+- [x] Support custom shortcuts and show individual conflicts.
+- [x] Expose appearance and motion settings through the CLI and the agent skill.
+- [ ] Evaluate layout recovery after apps reopen without confusing different documents.

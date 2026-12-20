@@ -1,10 +1,14 @@
-# Firma estable de NativeColumns en cada Mac
+# Keep the NativeColumns signing identity stable on each Mac
 
-El objetivo es conservar Accesibilidad al instalar una compilación nueva. Cada Mac genera una identidad local de desarrollo. Comparte el código fuente entre equipos y compila en cada uno. Dos certificados con el mismo nombre tienen huellas distintas. Copiar la app firmada de una Mac a otra cambia la identidad que conoce el equipo de destino.
+A stable signing identity preserves Accessibility permission across updates. Each Mac generates its own local development identity. Two certificates with the same name have different fingerprints. If you copy a signed app to another Mac, the destination Mac sees a different identity.
 
-## Primera instalación o migración desde firma ad hoc
+Share the source code between Macs. Build the app on each Mac.
 
-Abre Terminal en la raíz del repositorio. Necesitas macOS 14 o posterior, Swift 6.2 o posterior y el llavero de inicio de sesión desbloqueado. Usa tu cuenta habitual, sin `sudo`.
+## First installation or migration from ad hoc signing
+
+You need macOS 14 or later, Swift 6.2 or later, and an unlocked login keychain.
+
+Open Terminal at the repository root. Use your usual account without `sudo`.
 
 ```sh
 swift --version
@@ -12,9 +16,9 @@ xcode-select -p
 Scripts/setup-signing.sh
 ```
 
-1. Si macOS pide confirmar la confianza, comprueba que el certificado se llama **NativeColumns Development** y que su huella SHA-256 coincide con la impresa por el script. Autoriza en el diálogo del sistema.
-2. Comprueba que aparece una identidad válida con ese nombre. Ejecutar de nuevo el script reutiliza la identidad existente.
-3. Compila y verifica el paquete.
+1. If macOS asks you to trust the certificate, check that its name is **NativeColumns Development**. Check that its SHA-256 fingerprint matches the one the script prints. Then approve the request in the system dialog.
+2. Use the first command below to check that a valid identity has that name. If you run the setup script again, it reuses the existing identity.
+3. Run the remaining commands to build and check the app bundle.
 
 ```sh
 security find-identity -v -p codesigning | grep -F '"NativeColumns Development"'
@@ -23,9 +27,11 @@ codesign --verify --strict --verbose=2 .build/NativeColumns.app
 codesign -dr - .build/NativeColumns.app
 ```
 
-La última línea debe incluir `identifier "local.nativecolumns.manager"` y `certificate leaf = H"..."`. Si solo aparece `cdhash`, detente. Esa copia está firmada de forma ad hoc.
+The last line must include `identifier "local.nativecolumns.manager"` and `certificate leaf = H"..."`.
 
-4. Cierra NativeColumns con **⌃⌥Q** si ya está abierta. Esto restaura las posiciones del escritorio activo. Instala en la ruta estable de tu usuario.
+**Caution:** If you see only `cdhash`, stop. This copy has an ad hoc signature.
+
+4. If NativeColumns is open, quit it with **⌃⌥Q**. This restores the window positions on the active desktop. Install the app at a fixed path in your home directory.
 
 ```sh
 mkdir -p "$HOME/Applications"
@@ -34,15 +40,21 @@ codesign --verify --strict "$HOME/Applications/NativeColumns.app"
 open "$HOME/Applications/NativeColumns.app"
 ```
 
-5. Ve a **Ajustes del Sistema → Privacidad y seguridad → Accesibilidad** y activa NativeColumns. Si aparece una entrada antigua activada y el icono sigue mostrando un triángulo, quita únicamente esa entrada con **−**. Pulsa **+**, luego **⌘⇧G**, pega `~/Applications/NativeColumns.app` y vuelve a añadirla. Reinicia la app si macOS lo solicita.
+5. Open **System Settings → Privacy & Security → Accessibility**. Enable NativeColumns. If an old entry is active and the icon still shows a triangle, remove only that entry with **−**. Click **+**. Press **⌘⇧G**. Paste `~/Applications/NativeColumns.app`. Add the app again. If macOS asks you to restart the app, restart it.
 
-## Actualizaciones
+## Updates
 
-Conserva el certificado, su clave y el identificador de la app. Ejecuta `Scripts/package.sh`, comprueba que terminó correctamente y repite el paso 4. El empaquetado exige una sola identidad válida con el nombre esperado y verifica el identificador y la huella del firmante. Se detiene si falta la identidad o hay varias. Evita abrir la copia de `.build` o firmarla de nuevo con `codesign --sign -`.
+Keep the certificate, its key, and the app identifier. Run `Scripts/package.sh`. Check that the script succeeded. Then repeat step 4.
 
-## Comprobar Accesibilidad entre dos versiones
+The script requires exactly one valid identity with the expected name. It checks the app identifier and the signer’s fingerprint. If no identity matches or more than one matches, the script stops.
 
-Con NativeColumns **cerrada**, ejecuta lo siguiente antes y después de actualizar. Si hay una instancia abierta, `open -W` puede quedarse esperando. La consulta se ejecuta desde el paquete instalado y termina sin pedir permisos ni organizar ventanas.
+**Caution:** Do not open the copy in `.build` or sign it again with `codesign --sign -`.
+
+## Check Accessibility across two versions
+
+**Close NativeColumns first.** If an instance is open, `open -W` can wait indefinitely. The installed app bundle runs the query and exits without a permission prompt or changes to the window layout.
+
+Run these commands before and after the update:
 
 ```sh
 app="$HOME/Applications/NativeColumns.app"
@@ -54,29 +66,43 @@ cat "$out"
 rm -f "$out"
 ```
 
-El resultado esperado es `authorized` en ambas versiones, con el mismo requisito `designated`. El `CDHash` puede cambiar. Para probar dos binarios distintos sin editar el código, genera el primero con `Scripts/package.sh -Xswiftc -Osize` y el segundo con `Scripts/package.sh`. Instala cada uno antes de medir y concede Accesibilidad solo al primero. Abre de nuevo la app con `open "$HOME/Applications/NativeColumns.app"`.
+Both versions must return `authorized` with the same `designated` requirement. The `CDHash` can change.
 
-En la prueba del 16 de diciembre de 2026 con macOS 27.2.1 y Swift 6.4.4, la primera migración desde firma ad hoc requirió autorización. Tras concederla, ambas compilaciones devolvieron `authorized` con el mismo requisito y distintos valores de `CDHash`.
+To test two different binaries without changes to the code:
 
-## Qué guarda el script
+1. Build the first binary with `Scripts/package.sh -Xswiftc -Osize`.
+2. Install it. Grant Accessibility permission only to this build.
+3. Close the app before you run the commands above.
+4. Build the second binary with `Scripts/package.sh`.
+5. Install it. Close the app before you repeat the commands.
+6. Reopen the app with `open "$HOME/Applications/NativeColumns.app"`.
 
-El script genera una clave RSA de 3072 bits y un certificado autofirmado de unos diez años, limitado a firma de código. Usa un directorio temporal privado fuera del proyecto y elimina los archivos de intercambio al salir. Importa la clave como no exportable en el llavero de inicio de sesión y autoriza a `/usr/bin/codesign` a usarla. La confianza se limita a la política de firma de código del usuario. No se modifica el llavero del sistema. No compartas claves, archivos de intercambio ni contraseñas.
+On December 16, 2026, the first migration from ad hoc signing required authorization on macOS 27.2.1 with Swift 6.4.4. After authorization, both builds returned `authorized` with the same requirement and different `CDHash` values.
 
-Esta identidad sirve para desarrollo local. La distribución pública requiere evaluar Developer ID y notarización. Al sustituir el certificado por pérdida, caducidad o cambio de equipo, hay que volver a conceder Accesibilidad.
+## What the script stores
 
-## Si algo falla
+The script generates a 3072-bit RSA key and a self-signed certificate for code signing only. The certificate lasts about ten years. The script uses a private temporary directory outside the project. It removes the exchange files on exit.
 
-- **Certificado sin identidad válida.** Abre Acceso a Llaveros → Inicio de sesión → Mis certificados. Comprueba que el certificado tiene clave privada y está vigente. Si cancelaste el diálogo de confianza, verifica su huella y ajusta únicamente la confianza de firma de código de ese certificado. Evita habilitar confianza general. Repite `Scripts/setup-signing.sh`.
-- **Varias identidades.** Compara las huellas con el requisito de la copia instalada antes de decidir cuál conservar. No borres la clave en uso.
-- **SwiftUIMacros con Command Line Tools.** En equipos con las herramientas independientes, SDK 27 sin el complemento y SDK 26.5 disponible, el empaquetado selecciona el SDK 26.5 automáticamente. Si no tienes ese SDK y faltan complementos, selecciona una instalación completa de Xcode compatible.
-- **Permiso ausente tras actualizar.** Compara ambos requisitos, revisa que estés abriendo la copia de `~/Applications` y comprueba el paso 5. No hace falta restablecer los permisos de otras aplicaciones.
+The script imports the key into the login keychain as a nonexportable key. It authorizes `/usr/bin/codesign` to use the key. Trust applies only to the user’s code signing policy. The script does not change the system keychain.
 
-Apple explica cómo se identifica el código entre versiones en [TN3127](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements) y trata los certificados propios en [TN2206](https://developer.apple.com/library/archive/technotes/tn2206/_index.html).
+**Caution:** Do not share keys, exchange files, or passwords.
 
+This identity is for local development. For public distribution, evaluate Developer ID and notarization. If you replace the certificate after loss, expiration, or a change of Mac, grant Accessibility permission again.
 
-### Pruebas con las herramientas independientes
+## Troubleshooting
 
-Con Xcode completo, ejecuta `swift test`. En esta Mac, las Command Line Tools incluían el SDK 26.5 y el complemento de pruebas en una ruta que Swift no detectaba. Esta variante permitió ejecutar las 74 pruebas.
+- **Certificate without a valid identity.** Open **Keychain Access → login → My Certificates**. Check that the certificate has a private key and has not expired. If you canceled the trust dialog, check the fingerprint. Change only the code signing trust for that certificate. Do not grant general trust. Run `Scripts/setup-signing.sh` again.
+- **Multiple identities.** Before you decide which identity to keep, compare the fingerprints with the requirement of the installed copy. Do not remove the key in use.
+- **SwiftUIMacros with Command Line Tools.** If SDK 27 lacks the plug-in and SDK 26.5 is available, the packaging script automatically selects SDK 26.5 with the standalone tools. If SDK 26.5 is unavailable and plug-ins are missing, select a compatible full installation of Xcode.
+- **No permission after an update.** Compare the two requirements. Check that you opened the copy in `~/Applications`. Review step 5. You do not need to reset permissions for other apps.
+
+Apple explains how macOS identifies code across versions in [TN3127](https://developer.apple.com/documentation/technotes/tn3127-inside-code-signing-requirements). [TN2206](https://developer.apple.com/library/archive/technotes/tn2206/_index.html) covers self-signed certificates.
+
+### Tests with standalone tools
+
+With a full installation of Xcode, run `swift test`.
+
+On this Mac, the Command Line Tools included SDK 26.5 and a test plug-in at a path that Swift did not detect. This command ran all 74 tests:
 
 ```sh
 developer=$(xcode-select -p)
@@ -84,8 +110,12 @@ swift test --sdk "$developer/SDKs/MacOSX26.5.sdk" --scratch-path .build/check26 
     -Xswiftc -plugin-path -Xswiftc "$developer/usr/lib/swift/host/plugins/testing"
 ```
 
-## Evitar solicitudes repetidas durante el desarrollo
+## Avoid repeated prompts during development
 
-Si el llavero está desbloqueado pero cada firma requiere confirmación, revisa el diálogo de macOS durante una compilación que hayas iniciado. Comprueba que identifica a `/usr/bin/codesign` y la clave local de `NativeColumns Development`. Si confías en ese uso, puedes seleccionar **Permitir siempre** y autorizar en macOS. Esta decisión permite que otras invocaciones de `codesign` usen la misma clave, incluso para firmar otros binarios. No habilites el acceso para todas las aplicaciones.
+If macOS requests approval for each signature with the keychain unlocked, inspect the dialog during a build you started. Check that it names `/usr/bin/codesign` and the local `NativeColumns Development` key.
 
-Vuelve a ejecutar `Scripts/package.sh` para comprobar el resultado. La autorización es local a la clave y al llavero de esa cuenta. Un llavero bloqueado o una identidad nueva pueden requerir otra autorización. Consulta [Control de acceso al llavero de Apple](https://support.apple.com/es-mx/guide/mac-help/kychn002/mac).
+**Caution:** Do not grant access to all apps. **Always Allow** lets other calls to `codesign` use the same key, even to sign other binaries.
+
+If you trust this use, select **Always Allow** and approve the request in macOS. Run `Scripts/package.sh` again to check the result.
+
+Authorization applies only to that key in that account’s keychain. A locked keychain or a new identity can require another approval. See [Apple’s guide to keychain access control](https://support.apple.com/es-mx/guide/mac-help/kychn002/mac).

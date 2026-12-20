@@ -43,7 +43,7 @@ While tiling is active, **⌥←** and **⌥→** can override the shortcuts for
 
 ## Agent-first workflow
 
-NativeColumns includes a JSON CLI and a local [Model Context Protocol (MCP) server](docs/automatizacion.md#mcp-local-para-agentes). An agent can find a window by app name, focus it, rearrange columns, and verify the result.
+NativeColumns includes a JSON CLI and a local [Model Context Protocol (MCP) server](docs/automation.md#local-mcp-server-for-agents). An agent can find a window by app name, focus it, rearrange columns, and verify the result.
 
 For example, ask your agent: *“Why is my editor floating? Inspect the window rules and explain which one applies. Do not change anything.”*
 
@@ -118,11 +118,10 @@ NativeColumns is experimental.
 
 ## Documentation
 
-The guides are currently in Spanish.
 
-- [User guide](docs/uso.md) — shortcuts, window rules, and layout recovery
-- [CLI and MCP](docs/automatizacion.md) — window queries, automation, and read-only access for agents
-- [Motion and performance](docs/movimiento.md) — navigation latency and diagnostics
+- [User guide](docs/usage.md) — shortcuts, window rules, and layout recovery
+- [CLI and MCP](docs/automation.md) — window queries, automation, and read-only access for agents
+- [Motion and performance](docs/motion.md) — navigation latency and diagnostics
 - [Development](docs/DEVELOPMENT.md) — architecture, tests, and continuous integration
 
 [Changelog](CHANGELOG.md) · [Roadmap](docs/ROADMAP.md)

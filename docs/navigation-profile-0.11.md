@@ -1,27 +1,33 @@
-# Alternar el foco en NativeColumns 0.11
+# Focus switching in NativeColumns 0.11
 
-Prueba local del 15 de diciembre de 2026 con Ardia y dos terminales Ghostty en un Space. El usuario percibió retraso al alternar ⌥← y ⌥→. Se tomaron muestras del proceso durante 35 segundos con un intervalo solicitado de 5 ms. La prueba incluyó tiempo de inactividad. Las muestras indican dónde se encontraba el hilo, incluidas las esperas. No cuentan llamadas ni fotogramas perdidos.
+On December 15, 2026, a local test used Ardia and two Ghostty terminals in one Space. The user noticed a delay during repeated switches between ⌥← and ⌥→.
 
-## Resultado
+The profiler sampled the process for 35 seconds at a requested interval of 5 ms. The test included idle time. Samples show where the thread spent time, including waits. They do not count calls or dropped frames.
 
-Se encontraron 317 muestras del hilo principal dentro de ScrollAnimation.tick, sumando las dos rutas del perfil.
+## Results
 
-| Operación | Muestras |
+Across both call paths, 317 main-thread samples fell inside `ScrollAnimation.tick`.
+
+| Operation | Samples |
 |---|---:|
-| Cambiar la posición mediante Accesibilidad | 173 |
-| Comprobar el Space de la ventana y el estado de la app | 109 |
-| Leer el Space activo | 33 |
-| Otros puntos del método | 2 |
+| Set the window position through Accessibility | 173 |
+| Verify the window Space and app state | 109 |
+| Read the active Space | 33 |
+| Other code in the method | 2 |
 
-Las pilas de las escrituras de posición muestran esperas en mach_msg. La inspección de ventanas de Manager.run también ocurre en el hilo principal por cada flecha. Las notificaciones de foco pueden iniciar otra inspección. El proceso alcanzó 14.5 % de CPU en las lecturas de ps. La memoria residente se estabilizó cerca de 63 MiB durante la prueba. En una comprobación posterior la CPU bajó a 0 %. Este intervalo no permite excluir problemas de memoria a largo plazo.
+The call stacks for position writes show waits in `mach_msg`. On each arrow keypress, `Manager.run` also inspects windows on the main thread. Focus notifications can trigger another inspection.
 
-En una prueba aparte de solo lectura con las mismas tres ventanas se alternó el orden de ambas estrategias durante 200 iteraciones tras 20 de calentamiento. Consultar tres pertenencias a Spaces por separado costó 62.1 µs de mediana frente a 20.8 µs en conjunto. La consulta conjunta devolvió el mismo resultado al añadir un identificador inexistente. No sirve por sí sola como validación individual. Estas cifras corresponden únicamente a esa consulta, fuera de la prueba de estrés.
+CPU usage reached 14.5% in `ps` readings. Resident memory stabilized near 63 MiB during the test. A later reading showed 0% CPU usage. This interval cannot rule out long-term memory problems.
 
-## Hipótesis y validación pendiente
+A separate read-only test used the same three windows. After 20 warm-up iterations, the test alternated the order of the two strategies for 200 iterations. Three separate Space membership queries took a median of 62.1 µs. A single batch query took 20.8 µs.
 
-El hilo principal comparte la entrada, la inspección de ventanas y la animación. La espera síncrona en otras aplicaciones puede retrasar las flechas. El perfil no mide cuánto tarda una pulsación en llegar a la pantalla ni demuestra que crezca una cola.
+The batch query returned the same result with a nonexistent ID added. It cannot validate each window on its own. These timings cover only that query outside the stress test.
 
-1. Medir tiempo de recepción de cada evento de navegación, primer desplazamiento y final de transición sin registrar contenido. Comparar medianas y percentiles 95 al principio y al final de la prueba.
-2. Probar reutilizar los elementos de Accesibilidad entre flechas, con marcos actualizados e invalidación al cambiar ventanas, permisos, pantalla o Space. Evitar otra inspección cuando la notificación solo confirma el foco solicitado.
-3. Si el siguiente fotograma ya está disponible, omitir posiciones intermedias obsoletas. Conservar cada comando de navegación y garantizar el destino final. Verificar que ninguna ventana se mueva en otro Space.
-4. Repetir con animación instantánea y nativa para distinguir el coste del foco del coste de animar. Probar también un cambio de dirección, el cierre de una terminal y un cambio de Space durante el movimiento.
+## Hypothesis and next steps
+
+The main thread handles input, window inspection, and animation. Synchronous waits for other apps can delay arrow key handling. The profile does not measure keypress-to-screen latency or prove that a queue grows.
+
+1. Record navigation event receipt, first movement, and transition completion times without recording content. Compare medians and 95th percentiles at the start and end of the test.
+2. Try reusing Accessibility elements between keypresses. Refresh frames and invalidate the cache on changes to windows, permissions, the display, or the Space. If a notification only confirms the requested focus, skip the extra inspection.
+3. If the next frame is ready, skip obsolete intermediate positions. Preserve each navigation command and the final destination. Verify that no window moves in another Space.
+4. Compare instant and native animations to separate focus costs from animation costs. During movement, also test a direction change, a terminal closure, and a Space change.

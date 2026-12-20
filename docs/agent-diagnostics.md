@@ -1,6 +1,12 @@
-# Diagnóstico para agentes
+# Agent diagnostics
 
-La interfaz del ejecutable devuelve un objeto JSON en stdout con `schema: 1` y `ok`. Los mensajes de macOS en stderr se leen por separado. Código de salida 0 para éxito, 1 para fallo operativo o prueba fallida y 2 para sintaxis o destino inválidos.
+The CLI writes a JSON object with `schema: 1` and `ok` to stdout. Read macOS messages on stderr separately.
+
+| Exit code | Meaning |
+| --- | --- |
+| 0 | Success |
+| 1 | An operation or test failed |
+| 2 | Invalid syntax or target |
 
 ```sh
 ncwm="$HOME/Applications/NativeColumns.app/Contents/MacOS/NativeColumns"
@@ -12,138 +18,197 @@ ncwm="$HOME/Applications/NativeColumns.app/Contents/MacOS/NativeColumns"
 "$ncwm" --debug test layout
 ```
 
-## Qué observar
+## What to check
 
-- **Estado.** `managerPID` identifica la app abierta. `cliAccessibility` describe exclusivamente al proceso que lanzó el agente. `moveAPIAvailable` comprueba la disponibilidad de los métodos de SkyLight. `reservedSendKeys` muestra los destinos cuyos atajos coinciden con reservas del sistema.
-- **Ventanas.** `windows` devuelve marcos en puntos de las ventanas visibles de capa cero que publica WindowServer. Incluye ventanas flotantes. Los identificadores pueden reutilizarse. No se incluyen títulos, documentos, capturas ni teclas. `focus` puede ser un identificador, `null` si falta una ventana enfocada o `"unavailable"` si no se pudo consultar. Una aplicación frontal puede tener varias ventanas.
-- **Seguimiento.** `watch N` devuelve la primera observación y los cambios posteriores con `elapsedMs` al finalizar. Espera 100 ms entre consultas. Puede omitir transiciones cortas. Una lectura con `unavailable` indica una muestra incompleta. Inicia el seguimiento antes de reproducir el fallo. Las observaciones se mantienen en memoria.
-- **Rendimiento.** `performance N` mide el proceso del gestor durante N segundos, con un máximo residente observado cada 200 ms y CPU media donde 100 % equivale a un núcleo. Tanto `watch` como `performance` admiten de 1 a 120 segundos enteros. Sin duración, `performance` solo consulta el resumen guardado de navegación. El campo `navigation` es acumulativo y puede ser nulo o anterior al arranque. Revisa `savedAt` y `savedSinceLaunch`. Espera dos segundos después del último atajo. Consulta el [perfil local](navigation-profile-0.34.md) para interpretar tiempos y muestras.
-- **Restauración.** `test layout` oculta dos de tres ventanas simuladas y las recupera después de 60 segundos simulados. Comprueba el orden final en las cuatro combinaciones. Esta prueba no toca el escritorio ni necesita Accesibilidad.
+**Status.** `managerPID` identifies the open app. `cliAccessibility` describes only the process that the agent started. `moveAPIAvailable` checks whether the SkyLight methods are available. `reservedSendKeys` lists destinations whose shortcuts match system reservations.
 
-## Tiempos de navegación
+**Windows.** `windows` returns frames in points for visible layer-zero windows that WindowServer lists. These include floating windows. WindowServer can reuse IDs. The output excludes titles, documents, screenshots, and keystrokes. The frontmost app can have multiple windows.
 
-`--debug performance` incluye `navigation.stagesMs` si el gestor guardó datos con esta versión. Cada etapa conserva hasta 256 muestras. `count` indica cuántas muestras contiene el resumen. Los tiempos están en milisegundos.
+`focus` returns one of these values:
 
-- `drain`: espera de escrituras pendientes antes de leer la geometría.
-- `cacheRefresh` y `scan`: actualización desde WindowServer y escaneo completo, respectivamente. Una actualización fallida puede producir ambas muestras.
-- `focusRead` y `focusApply`: consulta del foco y aplicación inmediata del foco. La segunda no incluye transferencias diferidas.
-- `focusMain`, `focusWrite` y `focusRaise`: operaciones AX dentro de `focusApply`.
-- `menuUpdate`: actualización inicial del indicador durante un desplazamiento por flecha.
-- `tabPreparation`: preparación de los grupos de pestañas sin consultar títulos.
-- `tabTitleRead`: lectura individual de un título al mostrar una barra visible. Puede ocurrir sin pulsar una flecha. El gestor no guarda el texto del título en el diagnóstico.
+- A window ID for the focused window.
+- `null`: No window has focus.
+- `"unavailable"`: The query failed.
 
-Salvo `tabTitleRead`, estas etapas corresponden a los atajos de flecha izquierda y derecha. No todas se ejecutan en cada pulsación. No sumes sus percentiles para estimar la latencia total ni el tiempo hasta que la pantalla muestra el movimiento.
+**Monitoring.** Before you reproduce the problem, start `watch N`. It keeps observations in memory. At the end, it returns the first observation and subsequent changes with `elapsedMs`. It waits 100 ms between queries and can miss short transitions. A value of `unavailable` indicates an incomplete sample.
 
-### Cadencia de pantalla y barra de menú
+**Performance.** Both `watch` and `performance` accept whole seconds from 1 to 120. `performance N` measures the manager process for N seconds. It samples resident memory every 200 ms and reports the highest observed value. It also reports average CPU use, where 100% equals one core.
 
-Para medir los callbacks sin mover ventanas, usa un solo monitor. El primer comando compila una sonda independiente. El segundo compara uno y dos enlaces de pantalla con la frecuencia predeterminada y con la máxima.
+Without a duration, `performance` reads only the saved navigation summary. The cumulative `navigation` field can be null or contain data from before launch.
+
+1. After the last shortcut, wait two seconds.
+2. Check `savedAt` and `savedSinceLaunch`.
+3. Use the [local profile](navigation-profile-0.34.md) to interpret times and samples.
+
+**Restoration.** `test layout` hides two of three simulated windows and restores them after 60 simulated seconds. It checks the final order in all four combinations. The test does not affect the desktop or require Accessibility access.
+
+## Navigation timing
+
+If the manager saved data with this version, `--debug performance` includes `navigation.stagesMs`. Each stage retains up to 256 samples. `count` gives the number of samples in the summary. Times are in milliseconds.
+
+- `drain`: Wait for pending writes before the geometry read.
+- `cacheRefresh` and `scan`: An update from WindowServer and a full scan, respectively. A failed update can produce both samples.
+- `focusRead` and `focusApply`: A focus query and an immediate focus change, respectively. `focusApply` excludes deferred transfers.
+- `focusMain`, `focusWrite`, and `focusRaise`: AX operations within `focusApply`.
+- `menuUpdate`: The initial indicator update during an arrow-key move.
+- `tabPreparation`: Preparation of tab groups without title queries.
+- `tabTitleRead`: A single title read for a visible tab bar. This can occur without an arrow keypress. The manager does not store title text in diagnostics.
+
+Except for `tabTitleRead`, these stages apply to the left and right arrow shortcuts. Not every keypress runs every stage.
+
+**Caution:** Do not add stage percentiles to estimate total latency or the time until motion appears on screen.
+
+### Display and menu bar cadence
+
+To measure callbacks without window movement, use one monitor. The first command compiles a standalone probe. The second compares one display link with two at the default and maximum refresh rates.
 
 ```sh
 swiftc -swift-version 6 -O Scripts/benchmark-display-link.swift -o .build/display-link
 .build/display-link
 ```
 
-Como argumento opcional, la sonda acepta un archivo JSON de `telemetry frames`. Solo lee `intervalMs` y `sincePreviousMs`. La frecuencia efectiva es 1000 dividido por el intervalo medio en milisegundos. No mide los píxeles presentados.
+The probe accepts an optional JSON file from `telemetry frames`. It reads only `intervalMs` and `sincePreviousMs`. The effective rate is 1000 divided by the mean interval in milliseconds. The probe does not measure pixel presentation.
 
-Para aislar el indicador de foco, ejecuta esta prueba con la reducción de movimiento desactivada. Aparecerá un icono temporal en la barra. La prueba no registra atajos ni mueve ventanas.
+To isolate the focus indicator, disable Reduce Motion. Then run this test:
 
 ```sh
 NC_MENU_CADENCE=1 swift test -c release --filter measureMenuCadence
 ```
 
-La prueba alterna cuatro variantes durante 12 rondas. Cada transición dura aproximadamente 250 ms. El enlace de referencia mide los intervalos entre callbacks de la misma transición.
+A temporary icon appears in the menu bar. The test does not register shortcuts or move windows. It alternates four variants over 12 rounds. Each transition lasts approximately 250 ms. The reference display link measures intervals between callbacks within each transition.
 
-- `unchanged`: deja el icono inicial sin cambios.
-- `once`: asigna la imagen final una vez.
-- `imageOnly`: ejecuta `MenuFocus` sin publicar las imágenes intermedias en el botón.
-- `animated`: publica la animación completa en un botón real.
+- `unchanged` leaves the initial icon unchanged.
+- `once` assigns the final image once.
+- `imageOnly` runs `MenuFocus` without intermediate images on the button.
+- `animated` shows the full animation on a real button.
 
-Compara `imageOnly` con `animated` para aislar el efecto de actualizar el botón. Esta prueba no reproduce las escrituras AX del gestor.
+To isolate the effect of button updates, compare `imageOnly` with `animated`.
 
-La prueba aislada conserva la animación anterior. `menuTick` mide el trabajo síncrono del callback. `menuImage` mide la creación de la imagen y `menuAssign` mide la asignación al botón. AppKit puede dibujar la imagen más tarde.
+The isolated test retains the previous animation. It does not reproduce the AX writes from the manager. `menuTick` measures synchronous work in the callback. `menuImage` measures image creation. `menuAssign` measures image assignment to the button. AppKit can draw the image later.
 
-### Prueba de campo: cadencia del indicador de foco
+### Field test: Focus indicator cadence
 
-El gestor ahora publica directamente la imagen final del indicador. Las cuatro variantes de la tabla corresponden al experimento anterior. Los límites de 30 y 60 Hz solo afectaban al icono. El gestor ya no admite esas variantes.
+The manager now sets the final indicator image directly. The table shows four variants from the previous experiment. The 30 and 60 Hz limits applied only to the icon. The manager no longer supports these variants.
 
-Referencia local: Release, macOS 27.2.1, 2560 × 1440 a 165 Hz, `spring`, velocidad 1, modo `async`. Usa la distribución de seis ventanas del protocolo de primer movimiento. Inicia cada variante desde la tercera columna después de una flecha de comprobación. Antes de cada pasada ejecuta `telemetry reset`. Envía `→ → ← ← ← ← → →` con Opción una vez por pasada. Confirma seis desplazamientos y la vuelta al foco original.
+**Local baseline:** Release, macOS 27.2.1, 2560 × 1440 at 165 Hz, `spring`, speed 1, `async` mode.
 
-Las dos primeras pasadas usan pausas de 450 ms. Agrupa los intervalos `sincePreviousMs` de `telemetry frames` de ambas pasadas. Excluye los valores ausentes entre transiciones. La tercera pasada usa pausas de 550 ms. Mide por separado la posición horizontal de la misma ventana de la tercera columna en WindowServer cada 3 ms aproximadamente.
+1. Use the six-window layout from the first movement protocol.
+2. After one arrow keypress to check navigation, start each variant from the third column.
+3. Before each run, run `telemetry reset`.
+4. Once per run, hold Option and press `→ → ← ← ← ← → →`.
+5. Check that six moves occur and focus returns to the original window.
 
-| Indicador | Callbacks/s | P95 del intervalo (ms) | Cambios de posición por desplazamiento (mediana) | Intervalo de posición (mediana, ms) |
+For the first two runs, use 450 ms pauses. Combine the `sincePreviousMs` intervals from `telemetry frames` for both runs. Exclude missing values between transitions.
+
+For the third run, use 550 ms pauses. Separately, sample the horizontal position of the same third-column window in WindowServer approximately every 3 ms.
+
+| Indicator | Callbacks/s | P95 interval (ms) | Median position changes per move | Median position interval (ms) |
 | --- | ---: | ---: | ---: | ---: |
-| `normal` | 78,14 | 15,30 | 13 | 12,17 |
-| `instant` | 162,57 | 6,11 | 21,5 | 6,13 |
-| `fps60` | 99,95 | 15,69 | 13,5 | 12,12 |
-| `fps30` | 128,55 | 13,84 | 17 | 8,69 |
+| `normal` | 78.14 | 15.30 | 13 | 12.17 |
+| `instant` | 162.57 | 6.11 | 21.5 | 6.13 |
+| `fps60` | 99.95 | 15.69 | 13.5 | 12.12 |
+| `fps30` | 128.55 | 13.84 | 17 | 8.69 |
 
-El sondeo de geometría puede omitir cambios. Ninguna columna mide la frecuencia de presentación de píxeles. No extrapoles estas cifras a otras aplicaciones sin repetir la prueba.
+Geometry polling can miss changes. No column measures the pixel presentation rate.
 
-### Primer movimiento
+**Caution:** Do not apply these figures to other apps without a new test.
 
-`navigation.firstFrameMs` separa el arranque desde reposo (`idle`) del cambio de destino con el mismo `CADisplayLink` (`retarget`). Cada grupo conserva hasta 256 movimientos. El gestor registra los cinco intervalos juntos después de la primera escritura de posición exitosa.
+### First movement
 
-| Campo | Intervalo en ms |
+`navigation.firstFrameMs` separates starts from rest (`idle`) from target changes on the same `CADisplayLink` (`retarget`). Each group retains up to 256 moves. After the first successful position write, the manager records all five intervals together.
+
+| Field | Interval in ms |
 | --- | --- |
-| `eventToReady` | Evento de teclado → animación preparada con el enlace de pantalla nuevo o reutilizado |
-| `readyToHandlerEnd` | Animación preparada → fin del procesamiento del atajo |
-| `handlerEndToTick` | Fin del procesamiento → inicio del primer cálculo de movimiento |
-| `tickToWrite` | Inicio del primer cálculo → fin de la primera escritura de posición exitosa |
-| `eventToWrite` | Evento de teclado → fin de esa escritura |
+| `eventToReady` | Keyboard event → animation ready with a new or reused display link |
+| `readyToHandlerEnd` | Animation ready → end of shortcut handler |
+| `handlerEndToTick` | End of handler → start of first motion calculation |
+| `tickToWrite` | Start of first calculation → end of first successful position write |
+| `eventToWrite` | Keyboard event → end of that write |
 
-En las referencias, el primer cálculo comienza en el callback de pantalla. El experimento inicia ese cálculo al terminar el atajo, antes del callback. `navigation.immediateStarts` cuenta los arranques anticipados que registraron una escritura. El contador es acumulativo. No representa una medición de la frecuencia de pantalla. Para comparar versiones, usa `eventToWrite`.
+In the baselines, the first calculation starts in the display callback. The experiment starts the calculation at the end of the shortcut handler, before the callback. `navigation.immediateStarts` counts early starts that recorded a write. This cumulative counter does not measure the refresh rate.
 
-En modo asíncrono se usa la hora de finalización del trabajador, no la de recogida del resultado. La escritura no mide la presentación del píxel. La espera del callback también incluye cualquier otra tarea del hilo principal. La métrica excluye movimientos instantáneos, cambios de foco sin desplazamiento y transiciones que no completaron la primera escritura. Usa `eventToWrite` para el total. No sumes las medianas ni los P95.
+In asynchronous mode, the timestamp marks worker completion, not result collection. A write does not measure pixel presentation. The wait for the callback includes other work on the main thread. The metric excludes instant moves, focus changes without movement, and transitions without a completed first write.
 
-**Protocolo de referencia (0.64, Release, macOS 27.2.1, 2560 × 1440).** Usa un escritorio vacío. Crea seis ventanas AppKit del mismo proceso. Agrupa las dos primeras en pestañas. Usa cinco columnas de media pantalla, separación interna de 16 puntos y márgenes laterales de 12. Selecciona `spring`, `async` y velocidad `1.0`.
+For total time and version comparisons, use `eventToWrite`. Do not add medians or P95 values.
 
-1. Inicia el gestor sin muestras previas para cada pasada. La telemetría de navegación es acumulativa. `telemetry reset` no la borra.
-2. Enfoca la segunda columna. Pulsa Opción + derecha una vez. Confirma el foco en la tercera columna y espera dos segundos.
-3. Repite seis veces la secuencia de flechas `→ → ← ← ← ← → →` con Opción. Usa una pausa de 450 ms entre pulsaciones para la pasada normal. Para la ráfaga usa 95 ms. Son retardos configurados en Cua, no intervalos exactos entre eventos.
-4. Espera al menos dos segundos. Comprueba el foco en la tercera columna y el desplazamiento original. Captura el resultado con el binario del gestor instalado. Usa un archivo nuevo por pasada.
+#### Baseline protocol (0.64, Release, macOS 27.2.1, 2560 × 1440)
+
+Use an empty desktop. Create six AppKit windows in one process. Group the first two as tabs. Use five half-screen columns with 16-point inner gaps and 12-point side margins. Select `spring`, `async`, and speed `1.0`.
+
+**Note:** Navigation telemetry is cumulative. `telemetry reset` does not clear it. The pauses are Cua delay settings, not exact intervals between events.
+
+1. For each run, start the manager without previous samples.
+2. Focus the second column. Press Option + Right Arrow once. Check that the third column has focus. Wait two seconds.
+3. Hold Option and repeat `→ → ← ← ← ← → →` six times. For the normal run, pause 450 ms between keypresses. For the burst run, pause 95 ms.
+4. Wait at least two seconds. Check that the third column has focus and the original scroll offset is restored.
+5. Capture the result with the installed manager binary. Use a new file for each run.
 
 ```sh
 python3 Scripts/first-frame.py capture "$ncwm" .build/normal.json --arrows 49
 python3 Scripts/first-frame.py report docs/baselines/first-frame-normal.json .build/normal.json
-# Después del reinicio y de la pasada en ráfaga:
+```
+
+After the restart and the burst run:
+
+```sh
 python3 Scripts/first-frame.py capture "$ncwm" .build/burst.json --arrows 49
 python3 Scripts/first-frame.py report docs/baselines/first-frame-burst.json .build/burst.json
 ```
 
-El script solo lee diagnósticos y guarda resúmenes. No genera pulsaciones. `capture` comprueba `savedSinceLaunch` y el recuento solicitado. `report` muestra las diferencias en ms (candidato menos referencia). Compara solo pasadas del mismo protocolo. Los archivos de referencia contienen una pasada por ritmo, con 49 confirmaciones de foco en cada una.
+The script only reads diagnostics and saves summaries. It does not generate keystrokes. `capture` checks `savedSinceLaunch` and the requested count. `report` shows differences in ms (candidate minus baseline). The baseline files contain one run per pace, each with 49 focus confirmations.
 
-| Referencia | Muestras | Mediana `eventToWrite` | P95 |
+Compare only runs that use the same protocol.
+
+| Baseline | Samples | Median `eventToWrite` | P95 |
 | --- | ---: | ---: | ---: |
-| Normal, desde reposo | 36 | 60,61 ms | 73,46 ms |
-| Ráfaga, nuevo destino | 47 | 15,45 ms | 24,76 ms |
+| Normal, from rest | 36 | 60.61 ms | 73.46 ms |
+| Burst, new target | 47 | 15.45 ms | 24.76 ms |
 
-La ráfaga histórica incluye un arranque desde reposo y 47 cambios de destino. Ahora cada desplazamiento termina antes de ejecutar la siguiente flecha pendiente. La espera en la cola cuenta en `eventToWrite`. No compares las ráfagas nuevas con los tiempos históricos de `retarget`.
+**Caution:** Do not compare new bursts with historical `retarget` times. The historical burst included one start from rest and 47 target changes. Now each move ends before the manager processes the next queued arrow. `eventToWrite` includes the queue delay.
 
-### Fotograma puente
+### Bridge frame
 
-Para comparar el arranque desde reposo sin puente, usa `docs/baselines/immediate-normal.json` como referencia en `report`. La referencia `docs/baselines/immediate-burst.json` corresponde a la navegación continua anterior.
+To compare starts from rest against a baseline without a bridge, use `docs/baselines/immediate-normal.json` in `report`. The `docs/baselines/immediate-burst.json` baseline covers the previous continuous navigation behavior.
 
-El gestor programa un solo intento adicional tras un intervalo de pantalla. El primer callback real, otro destino o la cancelación del movimiento anulan el intento. Si la primera escritura sigue pendiente, el gestor no espera ni reintenta. El puente usa la misma curva y no reinicia el reloj.
+The manager schedules one extra attempt after one display interval. The first real callback, a new target, or motion cancellation cancels the attempt. If the first write is still pending, the manager neither waits nor retries. The bridge uses the same curve and does not restart the clock.
 
-- `navigation.bridgeSubmissions`: número de fotogramas puente que enviaron al menos un trabajo de posición. No confirma su presentación en pantalla.
-- `navigation.bridgeBusy`: intentos omitidos porque algún proceso aún tenía trabajo pendiente.
+- `navigation.bridgeSubmissions` counts bridge frames that submitted at least one position task. It does not establish that the display showed the frame.
+- `navigation.bridgeBusy` counts attempts that the manager skipped because a process still had pending work.
 
-Ambos contadores son acumulativos. No incluyen intentos cancelados antes de ejecutarse. Para medir la continuidad, compara los intervalos entre los tres primeros cambios de posición de la misma ventana. `eventToWrite` solo mide el arranque.
+Both counters are cumulative. They exclude attempts canceled before they ran. `eventToWrite` measures only the start.
 
-## Traslado entre escritorios
+To measure continuity, compare the intervals between the first three position changes of the same window.
 
-Para una prueba visual elige un destino existente distinto del escritorio actual en `status`. El número corresponde al orden de Mission Control.
+## Move between desktops
+
+For a visual test, select an existing desktop other than the current one in `status`. The number matches the Mission Control order.
+
+**Caution:** Keep the pointer free. On macOS 27, the manager opens Mission Control and drags the window thumbnail. If the active desktop changes, the result is invalid.
+
+On macOS 27, run the CLI from the same bundle as the open manager.
 
 ```sh
 "$ncwm" --debug test move 3
 ```
 
-Se abre una ventana temporal sin activarla. En macOS 27 ejecuta la CLI desde el mismo paquete del gestor abierto. El gestor verifica que la ventana pertenece a otro proceso del mismo ejecutable, abre Mission Control y arrastra su miniatura. Mantén libre el puntero. La CLI espera hasta cinco segundos y exige ocho lecturas consecutivas en destino. En versiones anteriores se usa SkyLight con dos lecturas y hasta tres segundos. Si cambia el escritorio activo, el resultado se invalida. La ventana se cierra al finalizar. No se modifica la configuración ni se acepta un ID de ventana externa.
+The test opens a temporary window without activation. On macOS 27, the manager first checks that the window belongs to another process of the same executable. The CLI waits up to five seconds and requires eight consecutive readings at the destination. On earlier versions, the test uses SkyLight with two readings and a three-second limit.
 
-`requested` indica que se emitió la solicitud. Solo `confirmed` acredita la llegada. `observed` enumera los escritorios normales detectados en la última consulta. `route` distingue `missionControl` y `bridge`. Consulta la [validación en macOS 27.3](space-transfer-0.34.md).
+The window closes at the end. The test does not change settings or accept an external window ID.
 
-Para comparar con el panel o el atajo real, consulta `--debug status` después del intento. `lastManagerMove` contiene el último envío del gestor de esta sesión, con tiempo Unix en segundos, PID, origen, destino, resultado y número de comprobaciones. Es nulo si no hay datos válidos. El gestor sustituye un único archivo de caché, `~/Library/Caches/NativeColumns-last-move.json`. El ensayo de la CLI es independiente y no sustituye este dato.
+- `requested` means that the test sent the request. Only `confirmed` proves arrival.
+- `observed` lists the regular desktops that the last query detected.
+- `route` distinguishes `missionControl` from `bridge`.
 
-## Verificación en desarrollo
+See the [macOS 27.3 validation](space-transfer-0.34.md).
 
-Ejecuta `swift test` y [empaqueta la app](SIGNING.md). Con el gestor abierto puedes comprobar la interfaz sin modificar escritorios mediante `python3 Scripts/check-diagnostics.py .build/NativeColumns.app/Contents/MacOS/NativeColumns`. El script no ejecuta traslados reales.
+To compare the test with the panel or actual shortcut, run `--debug status` after the attempt.
+
+`lastManagerMove` describes the last move request from the manager in this session. It includes Unix time in seconds, PID, source, destination, result, and check count. Without valid data, the field is null. The manager replaces a single cache file, `~/Library/Caches/NativeColumns-last-move.json`. The independent CLI test does not replace this record.
+
+## Development checks
+
+1. Run `swift test`.
+2. [Package the app](SIGNING.md).
+3. With the manager open, check the interface with `python3 Scripts/check-diagnostics.py .build/NativeColumns.app/Contents/MacOS/NativeColumns`.
+
+The script does not move windows between desktops or change desktops.

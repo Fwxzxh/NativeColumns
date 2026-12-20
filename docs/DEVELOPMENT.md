@@ -1,104 +1,130 @@
-# Guía técnica
+# Development guide
 
-El paquete requiere Swift 6.2 o posterior, macOS 14 o posterior y las herramientas de Xcode. Antes del primer empaquetado en cada Mac, configura la [identidad de firma local](SIGNING.md). Consulta la [guía de uso](../README.md) para compilar y ejecutar.
+The package requires Swift 6.2 or later, macOS 14 or later, and the Xcode tools.
 
-## Arquitectura
+Before you package the app for the first time on each Mac, configure the [local signing identity](SIGNING.md). For build and run instructions, see the [user guide](../README.md).
 
-| Ruta | Responsabilidad |
+## Architecture
+
+| Path | Responsibility |
 |---|---|
-| [Columns](../Sources/Columns) | Motor de geometría, reglas, navegación y movimiento. No necesita permisos de Accesibilidad para las pruebas. |
-| [Manager.swift](../Sources/Preview/Manager.swift) | Coordina atajos, observadores, cambios de Space, caché y aplicación de marcos. |
-| [Windows.swift](../Sources/Preview/Windows.swift) | Identifica ventanas, comprueba el escritorio y aplica cambios mediante Accesibilidad. |
-| [Focus.swift](../Sources/Preview/Focus.swift) | Seguimiento del foco, borde e icono de estado. |
-| [SettingsView.swift](../Sources/Preview/SettingsView.swift) | Panel SwiftUI alojado en un NSPanel que no activa la app. |
-| [Configuration.swift](../Sources/Preview/Configuration.swift) | Preferencias por Space, validación de márgenes y comandos JSON. |
-| [Keyboard.swift](../Sources/Preview/Keyboard.swift) | Lee combinaciones del sistema y conserva las preferencias de envío en el dominio de la app. |
-| [SpaceBridge](../Sources/SpaceBridge/SpaceBridge.m) | Solicita el traslado mediante SkyLight. Manager comprueba el resultado frente al Space de destino. |
-| [Skill](../Skills/nativecolumns/SKILL.md) | Instrucciones para que agentes lean y editen los ajustes compatibles. |
+| [Columns](../Sources/Columns) | Handles geometry, rules, navigation, and movement. Its tests do not require Accessibility permission. |
+| [Manager.swift](../Sources/Preview/Manager.swift) | Coordinates shortcuts, observers, Space changes, the cache, and window frame updates. |
+| [Windows.swift](../Sources/Preview/Windows.swift) | Identifies windows, checks the desktop, and applies changes through Accessibility. |
+| [Focus.swift](../Sources/Preview/Focus.swift) | Tracks focus and manages the focus outline and status icon. |
+| [SettingsView.swift](../Sources/Preview/SettingsView.swift) | Hosts the SwiftUI panel in an NSPanel that does not activate the app. |
+| [Configuration.swift](../Sources/Preview/Configuration.swift) | Manages per-Space settings, validates margins, and handles JSON commands. |
+| [Keyboard.swift](../Sources/Preview/Keyboard.swift) | Reads system shortcuts and stores the settings for sending windows in the app domain. |
+| [SpaceBridge](../Sources/SpaceBridge/SpaceBridge.m) | Requests a move through SkyLight. Manager checks the result against the target Space. |
+| [Skill](../Skills/nativecolumns/SKILL.md) | Tells agents how to read and edit supported settings. |
 
-## Estado local
+## Local state
 
-En `~/Library/Application Support/NativeColumns/`, `configuration.json` contiene los modos, los márgenes y las reglas opcionales por aplicación. El comando `--config` usa bloqueo de archivo, escritura atómica y notificación a la app. Las preferencias visuales usan UserDefaults.
+In `~/Library/Application Support/NativeColumns/`, `configuration.json` stores modes, margins, and optional rules for each app. The `--config` command locks the file, writes changes atomically, and notifies the app. UserDefaults stores visual settings.
 
-En `frames.json`, Journal separa los marcos originales, las instantáneas de escritorios, las excepciones y las referencias individuales. El motor valida la identidad antes de reutilizar una referencia. Al reincorporar una ventana, [Floating.swift](../Sources/Columns/Floating.swift) inserta la fila o columna ausente en el diseño actual. El motor recalcula los marcos con los márgenes y mínimos vigentes. Los campos opcionales permiten leer respaldos anteriores.
+In `frames.json`, Journal keeps original frames, desktop snapshots, exceptions, and individual references separate. Before the engine reuses a reference, it checks the window identity. When a window rejoins the layout, [Floating.swift](../Sources/Columns/Floating.swift) inserts the missing row or column into the current layout. The engine recalculates frames with the current margins and minimum sizes. Optional fields let the engine read older backups.
 
-Los datos de sesión, binarios, perfiles locales en bruto y registros quedan fuera del control de versiones. Los perfiles de navegación publicados en esta carpeta son resúmenes.
+Version control excludes session data, binaries, raw local profiles, and logs. The navigation profiles in this directory are summaries.
 
-## Vista previa sin mover ventanas
+## Preview the layout without moving windows
 
-- `swift run native-columns` muestra en terminal las columnas calculadas, sin mover nada.
-- `swift run native-columns --watch` actualiza la vista previa al cambiar de Space. Ctrl+C finaliza la observación.
+- `swift run native-columns` shows the calculated columns in Terminal without moving windows.
+- `swift run native-columns --watch` updates the preview each time you switch Spaces. Ctrl+C stops the updates.
 
-## Integración continua
+## Continuous integration
 
-El [flujo de GitHub Actions](../.github/workflows/ci.yml) ejecuta [Scripts/ci.sh](../Scripts/ci.sh) en macOS 26 para pushes y pull requests. También admite ejecución manual desde la rama predeterminada. Una actualización de la misma referencia cancela su ejecución anterior.
+The [GitHub Actions workflow](../.github/workflows/ci.yml) runs [Scripts/ci.sh](../Scripts/ci.sh) on macOS 26 for pushes and pull requests. You can also start the workflow manually from the default branch. An update to the same ref cancels the previous run.
 
-El script ejecuta la suite Swift en serie, compila en Release y comprueba la firma ad hoc, el identificador, la versión, el icono y la CLI empaquetada con preferencias temporales. El resultado local es `.build/ci/NativeColumns-ci.zip`. Cada ejecución satisfactoria guarda el ZIP como artefacto de prueba durante siete días. La ruta `Scripts/package.sh --ci` evita consultar el llavero. Para instalar la app en tu Mac usa `Scripts/package.sh` sin ese argumento.
+The script runs the Swift tests serially and builds the app in Release mode. It checks the ad hoc signature, identifier, version, and icon. It also checks the packaged CLI with temporary settings. The local output is `.build/ci/NativeColumns-ci.zip`. Each successful run stores the ZIP as a test artifact for seven days.
 
-Las pruebas que necesitan ventanas visibles, el orden real de paneles o un botón de estado temporal quedan fuera de CI. Para incluirlas en una sesión gráfica desbloqueada con una sola pantalla y al menos una ventana normal, ejecuta el siguiente comando.
+`Scripts/package.sh --ci` does not access the keychain. To install the app on your Mac, run `Scripts/package.sh` without that argument.
+
+CI excludes tests that require visible windows, actual panel order, or a temporary status button. To include these tests, use an unlocked graphical session with one display and at least one normal window. Run this command:
 
 ```sh
 NC_TEST_MENU=1 NC_TEST_VISIBLE_MAP=1 NC_TEST_WINDOW_ORDER=1 swift test --no-parallel
 ```
 
-Las comprobaciones de navegación y MCP con el gestor abierto se ejecutan por separado.
+Run the navigation and MCP checks separately with the manager open.
 
-## Verificación de cambios
+## Check your changes
 
-1. Ejecutar `swift test` y `Scripts/package.sh`. Verificar la firma con `codesign --verify --strict .build/NativeColumns.app`.
-2. Con la app cerrada, ejecutar `.build/NativeColumns.app/Contents/MacOS/NativeColumns --check-hotkeys`. Comparar el recuento registrado con el total.
-3. Abrir la app y verificar Accesibilidad. Confirmar que el icono cambia al alternar ⌥⇧L y que el modo de otro escritorio permanece intacto.
-4. Apilar dos ventanas junto a una columna de ancho completo. Modificar alturas, separar una fila con ⌥⇧Espacio, moverla y reincorporarla. Comprobar orden, alturas y desplazamiento. Separarla de nuevo para comprobar el marco flotante.
-5. Separar ambas filas y devolverlas en orden inverso. Repetir tras reiniciar la app y tras cerrar una vecina.
-6. Alternar el foco rápidamente, probar Reducir movimiento y comprobar que el borde se oculta al flotar o quedarse una sola ventana.
-7. Verificar el panel con y sin permiso, con apariencia clara y oscura. Comprobar los márgenes con `--config show` y devolver los valores previos.
+1. Run `swift test`. Then run `Scripts/package.sh`. Check the signature with `codesign --verify --strict .build/NativeColumns.app`.
+2. With the app closed, run `.build/NativeColumns.app/Contents/MacOS/NativeColumns --check-hotkeys`. Compare the number of registered shortcuts with the total.
+3. Open the app. Check Accessibility permission. Press ⌥⇧L to toggle the mode. Check that the icon changes and the mode on another desktop stays the same.
+4. Stack two windows next to a full-width column. Adjust their heights. Detach a row with ⌥⇧Space. Move it. Return it to the layout. Check the order, heights, and scroll position. Detach it again to check its floating frame.
+5. Detach both rows. Return them in reverse order. Repeat after you restart the app. Repeat again after you close a neighboring window.
+6. Switch focus rapidly. Test **Reduce Motion** (Reducir movimiento). Check that the outline disappears in floating mode or with only one window left.
+7. Check the panel with and without permission in both light and dark mode. Check the margins with `--config show`. Restore the previous values.
 
+## CLI checks
 
-## Comprobaciones de la CLI
+After `swift test`, run `python3 Scripts/test-agent.py`. The test uses a temporary directory with `CFFIXED_USER_HOME`. It checks isolation before it writes rules. It accepts the path to the signed executable as an optional argument.
 
-Tras `swift test`, ejecuta `python3 Scripts/test-agent.py`. La prueba usa una carpeta temporal con `CFFIXED_USER_HOME` y verifica el aislamiento antes de escribir reglas. Acepta la ruta del ejecutable firmado como argumento opcional. Comprueba en macOS `layout show` con la app abierta, una columna con pestañas y una de ancho completo. Para probar la captura, inicia `windows watch --bundle ID --timeout 10` y abre dos ventanas de esa aplicación. Repite con `--next` y verifica que solo se devuelve la primera.
+On macOS, check `layout show` with the app open, one tabbed column, and one full-width column. To test capture, start `windows watch --bundle ID --timeout 10`. Open two windows in that app. Repeat with `--next`. Check that the command returns only the first window.
 
-## Prueba de reglas
+## Test window rules
 
-En un escritorio en tiling, crea una regla para ventanas normales de una app de prueba con ancho inicial del 60 %. Abre otra ventana, ajusta su ancho y comprueba que se conserva al cambiar de foco. Crea una regla flotante por fragmento de título y verifica que solo salga de las columnas la ventana correspondiente. Cambia el título y prueba también un diálogo modal. Separa una ventana manualmente, edita la regla general y comprueba el motivo en Reglas. Repite tras reiniciar y elimina las reglas de prueba.
+1. On a tiled desktop, create a rule for normal windows of a test app. Set the initial width to 60%.
+2. Open another window. Adjust its width. Switch focus. Check that the width stays the same.
+3. Create a floating rule that matches part of a window title. Check that only the matching window leaves the columns.
+4. Change the title. Test a modal dialog too.
+5. Detach a window manually. Edit the general rule. Check the reason in **Reglas**.
+6. Repeat after you restart the app. Remove the test rules.
 
-## Prueba de integración de escritorios
+## Test desktop integration
 
-Usar una ventana temporal de una aplicación distinta a NativeColumns. Verificar que los atajos detectados en **Atajos → macOS** coincidan con Mission Control antes y después de la prueba. Enviar la ventana al siguiente escritorio y comprobar que el escritorio activo permanezca fijo. Visitar el destino con el atajo de macOS y enviarla de vuelta. Comprobar los límites del primer y último escritorio y desactivar un atajo opcional para confirmar que se libera. Evitar pruebas con documentos sin guardar.
+**Caution:** Do not use documents with unsaved changes. Use a temporary window from an app other than NativeColumns.
 
-## Apertura y retorno del foco
+1. Before and after the test, compare the shortcuts in **Atajos → macOS** with those in Mission Control.
+2. Send the window to the next desktop. Check that the active desktop stays the same.
+3. Use the macOS shortcut to visit the target desktop. Send the window back.
+4. Check the limits at the first and last desktops.
+5. Disable an optional shortcut. Check that the app releases it.
 
-Conservar el mismo escritorio y la misma columna enfocada entre corridas. Activar una app de prueba sin ventanas y mostrar una ventana estándar centrada tras 400 ms. Muestrear su marco en WindowServer cada 6 ms. Medir desde la primera aparición hasta que la posición horizontal y el ancho estén a menos de 20 puntos de sus valores finales. Registrar también si la posición cambia antes del ancho. AppKit puede seguir animando unos puntos después de la colocación.
+## Measure window placement and focus return
 
-Cerrar la ventana sin terminar la app y medir hasta que la aplicación previa vuelva al frente. Repetir desde una columna de ancho completo y desde una con pestañas. Al terminar, comparar orden, grupos, anchos y modo de pestañas de los escritorios guardados.
+Use the same desktop and focused column for each run. Activate a test app with no windows. After 400 ms, show a standard window in the center of the screen. Sample its frame in WindowServer every 6 ms.
 
-Para una apertura animada, separar el tiempo hasta el borde de entrada del tiempo hasta el final de la animación. Comprobar que el marco no aparezca brevemente en la columna de destino antes de alcanzar el borde. La nueva ventana debe mantener su ancho mientras se desplaza junto a la anterior. Si la app limita el tamaño fuera de pantalla, se permite el ajuste intermedio dentro del escritorio. Repetir con Reducir movimiento para verificar la colocación directa.
+When the window first appears, start the timer. When the horizontal position and width each differ from their final values by less than 20 points, stop the timer. Record whether the position changes before the width. AppKit can animate the window a few more points after placement.
 
-## Minimización y cambios de escritorio
+Close the window without quitting the app. Measure the time until the previous app returns to the front. Repeat from a full-width column and from a tabbed column. At the end, compare the order, groups, widths, and tab modes of the saved desktops.
 
-Con dos aplicaciones en tiling, anotar el marco de una ventana temporal y minimizarla. Volver a activarla desde el Dock y comparar el marco. Repetir ocultando la app con ⌘H. Si la ventana regresa en segundo plano, su columna puede quedar al borde hasta que reciba el foco. Repetir después de más de 15 segundos y con cambios de Space. Comprobar que un clic en otra ventana o un diálogo activo impida la recuperación automática del foco.
+For an animated opening, measure two times separately: time to the entry edge and time to animation completion. Check that the frame does not flash in the target column before it reaches the edge. The new window must keep its width as it moves beside the previous window. If the app limits window size offscreen, an intermediate adjustment on the desktop is acceptable.
 
-Las pruebas de WorkspaceTests simulan 1.000 cambios entre cuatro escritorios y una ausencia de una hora con ventanas agrupadas. La integración con Mission Control se comprueba por separado en macOS.
+Repeat with **Reduce Motion** to check direct placement.
 
-## Desplazamiento desde Mail
+## Minimize windows and switch desktops
 
-Usar tres columnas al 50 % con Spotify, Mail y una columna de pestañas de Slack y Discord. Empezar con Spotify y Mail visibles. Registrar la posición horizontal en WindowServer al pulsar ⌥→ dos veces y luego ⌥← dos veces, dejando terminar cada transición. El primer cambio en cada dirección solo mueve el foco. En el segundo, comprobar que Mail recorre posiciones intermedias y que el destino recibe el foco al terminar. Medir por separado la espera anterior al primer movimiento y las pausas entre posiciones.
+With two tiled apps, record the frame of a temporary window. Minimize the window. Reactivate it from the Dock. Compare its frame with the original. Repeat with ⌘H to hide the app instead.
 
-Repetir desde Mail e invertir la dirección antes del último fotograma. Debe conservar el foco en Mail. Repetir con un clic sobre un panel que no se active y comprobar que el destino pendiente no robe el foco. Probar también al cambiar de escritorio y con Reducir movimiento.
+If the window returns in the background, its column can stay at the edge until the window receives focus.
 
-## Comprobaciones de navegación y movimiento en 0.44
+Repeat after a delay of more than 15 seconds and with Space changes. Check that a click in another window or an active dialog prevents automatic focus recovery.
 
-Con la sesión desbloqueada, instala una compilación firmada según [SIGNING.md](SIGNING.md). Verifica la identidad y que la app abierta y la CLI correspondan a la misma versión. Usa un escritorio de pruebas con tres columnas y dos pestañas en la tercera. Guarda el escritorio, el foco, la pestaña y el modo de escritura originales antes de comenzar.
+WorkspaceTests simulates 1,000 switches between four desktops and a one-hour absence with grouped windows. Mission Control integration requires a separate check on macOS.
 
-1. Contrasta `overview` con `layout show --space N`. Comprueba que `find` devuelva todas las coincidencias sin cambiar de escritorio y que una búsqueda ambigua por nombre con `focus` devuelva `ambiguous_window`.
-2. Activa una pestaña con `focus --space N --column 3 --tab 1`. Confirma con `overview --space current` el foco y la selección. Prueba `navigate next-tab` y `navigate previous-tab`. Verifica que las pestañas ocultas y las columnas fuera de pantalla carezcan de `visiblePoint`.
-3. Recorre las tres columnas en ambos sentidos. Comprueba `wait --settled` tras una inversión de dirección y durante una transferencia de foco desde Mail. Verifica que el foco real, la selección y las posiciones coincidan al terminar.
-4. Alterna los modos en orden paralelo, adaptativo, adaptativo, paralelo. Reinicia la telemetría antes de cada recorrido e inicia `telemetry sample --seconds 10` en otra terminal. Mantén el mismo orden, intervalos y selección de pestañas. Registra las muestras útiles, episodios, profundidad y duración de solapamientos junto con `workMs`, errores de escritura y proporción de ciclos tardíos. No compares únicamente recuentos brutos ni interpretes los sondeos como fotogramas presentados.
-5. Restaura el modo de escritura, las pestañas y el foco originales. Comprueba el escritorio activo y el orden de las columnas.
+## Scroll from Mail
 
-## Pruebas de Computer Use y MCP
+Use three columns at 50% width each: Spotify, Mail, and a tabbed column with Slack and Discord. Start with Spotify and Mail visible. Record the horizontal position in WindowServer as you press ⌥→ twice and then ⌥← twice. Let each transition finish before the next keypress.
 
-Ejecuta con la aplicación firmada abierta, el navegador cerrado y el escritorio estable.
+The first keypress in each direction changes only the focus. On the second keypress, check that Mail moves through intermediate positions. Check that the target receives focus at the end. Measure the delay before the first movement separately from the pauses between positions.
+
+Start again from Mail. Reverse direction before the last frame. Mail must keep focus. Repeat with a click on a panel that does not activate. Check that the pending target does not take focus. Also test desktop switches and **Reduce Motion**.
+
+## Navigation and movement checks in 0.44
+
+With the session unlocked, install a signed build as described in [SIGNING.md](SIGNING.md). Check the signing identity. Check that the open app and CLI have the same version. Use a test desktop with three columns and two tabs in the third column. Before you start, record the original desktop, focus, tab, and write mode.
+
+1. Compare `overview` with `layout show --space N`. Check that `find` returns all matches without a desktop switch. Check that `focus` returns `ambiguous_window` for an ambiguous name.
+2. Activate a tab with `focus --space N --column 3 --tab 1`. Check the focus and selection with `overview --space current`. Test `navigate next-tab` and `navigate previous-tab`. Check that hidden tabs and offscreen columns have no `visiblePoint`.
+3. Navigate through all three columns in both directions. Check `wait --settled` after a direction reversal and during a focus transfer from Mail. At the end, check that actual focus, selection, and positions agree.
+4. Use the write modes in this order: parallel, adaptive, adaptive, parallel. Before each run, reset telemetry. Start `telemetry sample --seconds 10` in another terminal. Keep the same order, intervals, and tab selection. Record usable samples, overlap episodes, overlap depth and duration, `workMs`, write errors, and the proportion of late cycles. Do not compare raw counts alone. Do not treat polls as displayed frames.
+5. Restore the original write mode, tabs, and focus. Check the active desktop and column order.
+
+## Computer Use and MCP tests
+
+With the signed app open, the navigator closed, and the desktop stable, run these commands:
 
 ```sh
 ncwm="$HOME/Applications/NativeColumns.app/Contents/MacOS/NativeColumns"
@@ -106,13 +132,13 @@ python3 Scripts/check-mcp.py "$ncwm"
 swift Scripts/check-navigator.swift
 ```
 
-La primera prueba valida la negociación, los permisos y las respuestas de ambos modos sin ejecutar cambios de foco. Informa la mediana y el máximo de diez lecturas de todos los escritorios. Para comparar versiones conserva el mismo conjunto de ventanas y aplicaciones.
+The first test checks negotiation, permissions, and responses in both modes without changes to focus. It reports the median and maximum for ten reads of all desktops. To compare versions, keep the same windows and apps open.
 
-La segunda necesita Accesibilidad para el proceso de prueba. Abre el panel, revisa el foco del buscador y los roles AX, previsualiza otro escritorio con AXPress si hay varios, cierra el panel y comprueba que el escritorio y la ventana con foco se conservaron.
+The second test requires Accessibility permission for the test process. It opens the panel and checks the search field focus and AX roles. If multiple desktops exist, it previews another desktop with AXPress. It closes the panel and checks that the desktop and focused window stayed the same.
 
-### Cliente MCP y T3 Code desde 0.53
+### MCP client and T3 Code since 0.53
 
-Con la aplicación instalada y abierta, el SDK de Python comprueba la negociación del protocolo, las once herramientas anunciadas, la consulta de escritorios y la búsqueda de la ventana activa. Compara los bytes de JSON compacto para todos los escritorios, el escritorio actual y `context`. La comparación excluye el envoltorio MCP y no mide tokens. El script incluye la versión del SDK y se ejecuta con uv.
+With the app installed and open, the Python SDK checks protocol negotiation and the eleven advertised tools. It also checks the desktop query and the search for the active window. The script compares compact JSON byte counts for all desktops, the current desktop, and `context`. It excludes the MCP wrapper and does not count tokens. The script specifies the SDK version and runs with uv.
 
 ```sh
 ncwm="$HOME/Applications/NativeColumns.app/Contents/MacOS/NativeColumns"
@@ -120,44 +146,70 @@ uv run Scripts/check-mcp-client.py "$ncwm"
 uv run Scripts/check-mcp-client.py "$ncwm" --navigate
 ```
 
-La segunda variante necesita una ventana enfocada dentro de un mosaico con al menos dos columnas. Visita el escritorio actual, enfoca una columna vecina y vuelve al ID original si el foco continúa en la vecina. Compara las columnas y el foco al terminar. Verifica también que `ensure_visible` devuelve un punto en la ventana original. Puede modificar el historial de foco. La latencia impresa mide cada llamada desde el cliente local.
+**Caution:** The second variant can change focus history. It requires a focused window in a tiled layout with at least two columns.
 
-Para comprobar el registro en T3 Code, usa una sesión que muestre las herramientas de NativeColumns. Pide al agente que invoque directamente `overview`, localice la ventana activa mediante `find` y contraste su ID con `wait_settled`. El script anterior prueba el proceso por stdio independientemente del catálogo de herramientas del agente.
+The script visits the current desktop and focuses a neighboring column. If focus stays there, the script returns to the original window ID. At the end, it compares the columns and focus. It also checks that `ensure_visible` returns a point inside the original window. The reported latency measures each call from the local client.
 
-### Sesiones de navegación
+To check registration in T3 Code, use a session that shows the NativeColumns tools. Ask the agent to call `overview` directly. Have it locate the active window with `find` and compare its ID with the result of `wait_settled`. The script tests the process over stdio independently of the agent’s tool catalog.
 
-Con dos columnas o una columna con varias pestañas, ejecuta `python3 Scripts/check-sessions.py "$ncwm"`. La prueba cambia el foco temporalmente. Una sesión observa un cambio de foco de otra, comprueba que no puede revertirlo y verifica el uso único del UUID. La segunda sesión recupera el origen. Al terminar se compara la distribución completa del escritorio. Evita usar el teclado o el ratón durante la prueba. La opción `--navigate` del cliente MCP también cubre inicio, cancelación y restauración.
+### Navigation sessions
 
-Para verificar Mission Control, pasa como segundo argumento el número de otro escritorio con un atajo activo, por ejemplo `python3 Scripts/check-sessions.py "$ncwm" 10` desde el escritorio 4. Debe volver al origen sin confundir la pulsación sintética del atajo con actividad adicional.
+**Caution:** Do not use the keyboard or mouse during the test. The test temporarily changes focus.
 
-### Orden del borde de foco
+With two columns or one column with multiple tabs, run `python3 Scripts/check-sessions.py "$ncwm"`.
 
-Ejecuta `NC_TEST_WINDOW_ORDER=1 swift test --filter focusOutlineStaysBelowOverlays` en una sesión con WindowServer. La prueba crea paneles temporales sin activarlos y comprueba el orden del borde respecto de un diálogo normal y un panel flotante al alternar las ventanas de destino, redibujar el mismo borde y volver a mostrarlo.
+One session observes a focus change from another session. It checks that it cannot undo the change and that the UUID works only once. The second session restores the original focus. The test then compares the entire desktop layout. The MCP client option `--navigate` also covers session start, cancellation, and restoration.
 
-### Medir la búsqueda de ventanas
+To check Mission Control, choose another desktop with an active shortcut. Pass its number as the second argument. For example, from desktop 4, run `python3 Scripts/check-sessions.py "$ncwm" 10`. The test must return to the original desktop without mistaking the synthetic shortcut for additional activity.
 
-Requiere Swift, uv y una copia de NativeColumns 0.55 o posterior en ejecución con permiso de Accesibilidad. Selecciona entre 1 y 16 nombres de apps o fragmentos de identificador. Para comparar varias ejecuciones mantén estables las ventanas y el estado de bloqueo del Mac.
+### Focus outline order
+
+In a session with WindowServer, run `NC_TEST_WINDOW_ORDER=1 swift test --filter focusOutlineStaysBelowOverlays`.
+
+The test creates temporary panels without activating them. It checks the outline order relative to a normal dialog and a floating panel. It repeats this check as it switches target windows, redraws the same outline, and shows it again.
+
+### Measure window search performance
+
+The benchmark requires Swift, uv, and NativeColumns 0.55 or later. NativeColumns must be open with Accessibility permission.
+
+Select 1 to 16 app names or identifier fragments. To compare runs, keep the windows and the Mac’s lock state unchanged.
 
 ```sh
 uv run Scripts/benchmark-agents.py Slack Discord --tokens
 uv run Scripts/benchmark-agents.py Slack Discord --ax --runs 10 --tokens
 ```
 
-La primera variante consulta WindowServer directamente. Puede incluir ventanas auxiliares y minimizadas. La segunda consulta las ventanas de Accesibilidad y requiere una sesión desbloqueada y permiso para el proceso de Swift. Ambas mantienen el gestor en marcha para que las tres estrategias observen la misma distribución. La consulta nativa no consume datos del gestor. El cliente MCP inicia el ejecutable instalado con `mcp --read-only`. Usa `--binary RUTA` para elegir otra copia.
+The first variant queries WindowServer directly. Results can include auxiliary and minimized windows. The second queries windows through Accessibility. It requires an unlocked session and Accessibility permission for the Swift process.
 
-La tarea consiste en enumerar los IDs candidatos de las apps indicadas. El adaptador de macOS admite una consulta por lote. MCP permite una consulta `find` por nombre o una consulta `context` por lote. Una ronda de calentamiento precede a cinco rondas medidas, con rotación del orden inicial. Se excluyen el arranque del intérprete y la negociación MCP. El proceso termina con error si cambia el conjunto de IDs de una estrategia, la lista queda truncada, no hay coincidencias en MCP o los dos métodos MCP discrepan.
+Both variants keep the manager open so that all three strategies see the same layout. The native query uses no data from the manager. The MCP client starts the installed executable with `mcp --read-only`. To select another copy, use `--binary RUTA`.
 
-- `ms` mide el tiempo de la consulta completa desde el cliente. `calls` cuenta solicitudes al adaptador o al servidor, no llamadas internas de macOS.
-- `bytes` mide JSON compacto en UTF-8. `--tokens` cuenta ese mismo JSON con o200k_base, localmente. La primera ejecución puede descargar el vocabulario. Se excluyen las instrucciones del modelo, los esquemas, la envoltura RPC y copias duplicadas de la misma respuesta.
-- `onlyHere` y `missingVsContext` cuentan diferencias de IDs con respecto a `context`. Una diferencia indica que los resultados tienen distinta cobertura. El recuento no determina qué IDs son correctos.
-- No se guardan títulos ni contenido de ventanas. Las estrategias no toman capturas, no cambian el foco ni interactúan con los controles. Esta medición evalúa descubrimiento de ventanas, no una tarea visual completa ni el coste facturado por un agente.
+Each strategy lists candidate window IDs for the specified apps. The macOS adapter supports one batch query. MCP supports one `find` query per name or one `context` query per batch.
 
-### Probar la animación sin reinstalar
+By default, the benchmark runs one warm-up round and five measured rounds. It rotates the starting order. Measurements exclude interpreter startup and MCP negotiation.
 
-Con una sola pantalla y al menos una ventana normal visible propia del escritorio, `NC_TEST_VISIBLE_MAP=1 swift test --filter floatingMapReadsVisibleWindows` comprueba la lectura de geometría y el dibujo sin mover ventanas.
+The process exits with an error under any of these conditions:
 
-`NC_TEST_MENU=1 swift test --filter statusButtonRetargetsInFlight` crea un botón temporal en la barra y comprueba la inversión a mitad de recorrido, los cambios rápidos y la limpieza de capas.
+- The set of IDs changes for any strategy.
+- The list is incomplete because of truncation.
+- MCP finds no matches.
+- The two MCP methods disagree.
 
-Usa `swift run native-columns --menu-lab` para comparar A y B hasta cerrar el panel. Los dos indicadores usan el mismo renderizador de producción. El escritorio 4 incluye la barra del monitor, el 10 cambia el número a dos cifras y el 5 y el 6 simulan flotantes. Ejecuta `NC_TEST_MENU=1 swift test --no-parallel --filter MenuSlideTests` para comprobar las capas y la orientación.
+The benchmark reports these metrics:
 
-Ejecuta `swift run native-columns --preview-menu` en una sesión gráfica. La compilación de depuración muestra un segundo indicador temporal con distribuciones de ejemplo que alternan entre los mosaicos 1 y 4, el escritorio flotante 5 con dos ventanas y el 6 vacío durante 18 segundos. Haz clic en el indicador de prueba para cerrarlo antes. Usa el estilo nativo a 1× y respeta Reducir movimiento. No cambia de escritorio ni arranca otro gestor. Sirve para evaluar la animación del botón. Para verificar la sincronización con Mission Control hace falta probar la aplicación instalada.
+- `ms` measures the total query time from the client. `calls` counts requests to the adapter or server, not internal macOS calls.
+- `bytes` measures compact UTF-8 JSON. `--tokens` counts tokens in the same JSON locally with o200k_base. The first run can download the vocabulary. The counts exclude model instructions, schemas, the RPC wrapper, and duplicate copies of the same response.
+- `onlyHere` and `missingVsContext` count differences in IDs relative to `context`. Differences show that the results cover different windows. The counts do not identify the correct IDs.
+
+The benchmark does not store window titles or content. The strategies do not take screenshots, change focus, or interact with controls. The benchmark measures window discovery, not a complete visual task or the cost an agent bills.
+
+### Test animations without reinstalling the app
+
+Use one display with at least one visible normal window that belongs to the desktop. `NC_TEST_VISIBLE_MAP=1 swift test --filter floatingMapReadsVisibleWindows` checks geometry reads and drawing without moving windows.
+
+`NC_TEST_MENU=1 swift test --filter statusButtonRetargetsInFlight` creates a temporary menu bar button. It checks mid-animation reversals, rapid changes, and layer cleanup.
+
+Run `swift run native-columns --menu-lab` to compare A and B until you close the panel. Both indicators use the same production renderer. Desktop 4 includes the monitor bar. Desktop 10 shows a two-digit number. Desktops 5 and 6 simulate floating layouts. To check layers and orientation, run `NC_TEST_MENU=1 swift test --no-parallel --filter MenuSlideTests`.
+
+In a graphical session, run `swift run native-columns --preview-menu`. For 18 seconds, the debug build shows a second temporary indicator. It cycles through tiled layouts 1 and 4, floating desktop 5 with two windows, and empty desktop 6. To stop the preview early, click the test indicator.
+
+The preview uses the native style at 1× and respects **Reduce Motion**. It does not switch desktops or start another manager. The preview lets you evaluate the button animation. To check synchronization with Mission Control, test the installed app.
