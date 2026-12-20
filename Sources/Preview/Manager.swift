@@ -80,9 +80,7 @@ final class Manager: NSObject, ApplicationRuntime {
     private lazy var windowObservers = WindowObserverRegistry { [weak self] event in
         self?.handleWindowEvent(event)
     }
-    private var retries = 0
-    private var scan = SpaceScan()
-    private let scanRetry = DeferredWork()
+    private let scans = ScanCoordinator()
     private var spaceGeneration = 0
     private var spaceSync: DispatchWorkItem?
     private var spaceFocus = SpaceFocus()
@@ -93,7 +91,7 @@ final class Manager: NSObject, ApplicationRuntime {
         RuntimeActivity(movingWindow: movingWindow, switchingSpace: spaceSync != nil,
                         animating: animation.isRunning, pendingHandoff: animation.handoff != nil,
                         focus: focusScheduler.changePending, layout: layoutWork.isPending,
-                        scan: scanRetry.isPending, returnFocus: focusScheduler.recoveryPending)
+                        scan: scans.isPending, returnFocus: focusScheduler.recoveryPending)
     }
 
     func start(onQuit: @escaping () -> Void) throws(StartupError) {
@@ -338,9 +336,7 @@ final class Manager: NSObject, ApplicationRuntime {
         if entering { Navigator.dismissIfOpen() }
         let began = ProcessInfo.processInfo.systemUptime
         spaceSync?.cancel()
-        scanRetry.cancel()
-        scan.resetObservation()
-        retries = 0
+        scans.spaceChanged()
         hotkeys.unregister(.toggleFloating)
         monitor.preferences.spaces = SpaceInfo.list()
         layoutWork.cancel()
@@ -500,8 +496,7 @@ final class Manager: NSObject, ApplicationRuntime {
     private func restore(_ desktop: Desktop, _ windows: [Window]) {
         focusScheduler.cancelRecovery()
         spaceFocus.clear(desktop.id)
-        scanRetry.cancel()
-        scan.resetObservation()
+        scans.resetObservation()
         snapshot(desktop.id)
         hotkeys.unregister(.toggleFloating)
         discovery.cache.invalidate()
@@ -603,39 +598,28 @@ final class Manager: NSObject, ApplicationRuntime {
         let windows = inventory.windows
         if !fromCache {
             let space = desktop.id
-            let reference = layouts[space].map {
-                LayoutSnapshot($0, members: journal.entries.filter { $0.space == space })
-            } ?? journal.snapshots?[space]
-            let exceptions = Set((journal.exceptions ?? []).filter { $0.space == space }.map(\.id))
-                .union(floating.map(\.id))
-            scanRetry.cancel()
-            let waiting = scan.shouldWait(space: space, reference: reference, live: windows.map(\.record),
-                                          excluding: exceptions, now: ProcessInfo.processInfo.systemUptime,
-                                          sameDesktop: lastSpace == space && !pending && spaceSync == nil) {
-                Window.visibleIDs(includingOffscreen: true)
+            let live = windows.map(\.record)
+            let settled = lastSpace == space && !pending && spaceSync == nil
+            let waiting = scans.shouldWait(space: space, layout: layouts[space], journal: journal, live: live,
+                                           floating: floating.map(\.id), sameDesktop: settled, command: command) { [weak self] action in
+                switch action {
+                case .syncNavigation: self?.syncNavigation()
+                case .reconcile: self?.run(nil)
+                }
             }
-            if waiting || scan.needsFollowUp {
-                // Check once more after a confirmed absence: a late AX window may not send a creation event.
-                scanRetry.schedule(after: .milliseconds(waiting ? 210 : 1500)) { [weak self] in
-                    guard let self, Desktop.currentID() == space else { return }
-                    if waiting && command != nil { self.syncNavigation() }
-                    else { self.run(nil) }
+            if waiting {
+                // Focus can return before it is safe to prune the saved layout.
+                if command == nil, settled,
+                   let closed = spaceFocus.closedFocus(in: space, previous: lastIDs.first, live: live),
+                   Set(lastIDs).subtracting(live.map(\.id)) == [closed.id],
+                   let preferred = spaceFocus.preferred(in: space, live: live),
+                   let target = windows.first(where: { $0.id == preferred.id }) {
+                    recoverAfterClose(closed, target: target, began: ProcessInfo.processInfo.systemUptime)
                 }
-                if waiting {
-                    // Focus can return before it is safe to prune the saved layout.
-                    let live = windows.map(\.record)
-                    if command == nil, !pending, lastSpace == space, spaceSync == nil,
-                       let closed = spaceFocus.closedFocus(in: space, previous: lastIDs.first, live: live),
-                       Set(lastIDs).subtracting(live.map(\.id)) == [closed.id],
-                       let preferred = spaceFocus.preferred(in: space, live: live),
-                       let target = windows.first(where: { $0.id == preferred.id }) {
-                        recoverAfterClose(closed, target: target, began: ProcessInfo.processInfo.systemUptime)
-                    }
-                    return
-                }
+                return
             }
         }
-        if (command == .tile || released) && windows.isEmpty && (!pending || retry >= 3) {
+        if (command == .tile || released) && windows.isEmpty && (!pending || retry >= ScanCoordinator.retryLimit) {
             monitor.tabs.clear()
             layouts[desktop.id] = Strip()
             diagramFrames[desktop.id] = nil
@@ -643,19 +627,14 @@ final class Manager: NSObject, ApplicationRuntime {
             observe([], floating: floating)
             navigation(false)
         }
-        if command != nil || !pending { retries = retry }
-        if pending && retries < 3 {
-            retries += 1
-            let retry = retries
-            layoutWork.schedule(after: .milliseconds(400)) { [weak self] in
-                guard let self, desktop.isCurrent else { return }
-                if self.layouts[desktop.id] == nil && command == .tile {
-                    self.run(.tile, retry: retry)
-                } else { self.run(nil) }
-            }
+        scans.retryIfPending(pending, command: command, attempt: retry, on: layoutWork) { [weak self] attempt in
+            guard let self, desktop.isCurrent else { return }
+            if self.layouts[desktop.id] == nil && command == .tile {
+                self.run(.tile, retry: attempt)
+            } else { self.run(nil) }
         }
         // Wait for AX to report the rest of a saved stack before pruning it.
-        if pending && retry < 3 && command == .tile && layouts[desktop.id] == nil
+        if pending && retry < ScanCoordinator.retryLimit && command == .tile && layouts[desktop.id] == nil
             && journal.snapshots?[desktop.id] != nil { return }
         let ids = windows.map(\.id)
         guard let first = ids.first else { navigation(false); return }
@@ -703,7 +682,7 @@ final class Manager: NSObject, ApplicationRuntime {
         var focus = recalled?.current ?? front
         var opening: UInt32?
         if !fromCache {
-            scan.reinsert(in: &strip, space: desktop.id, live: windows.map(\.record),
+            scans.reinsert(in: &strip, space: desktop.id, live: windows.map(\.record),
                           now: ProcessInfo.processInfo.systemUptime)
             if reflow, eligible, !lastIDs.contains(focus),
                let arrival = windows.first(where: { $0.id == focus }),
