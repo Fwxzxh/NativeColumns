@@ -17,7 +17,7 @@ import Testing
     previous.send(.created)
     registry.update(owners: [2])
     registry.update(owners: [1, 2])
-    previous.send(.titleChanged)
+    previous.send(.titleChanged(1, nil))
     sources[1]?.send(.focusChanged(1))
     #expect(events == [.created, .focusChanged(1)])
     #expect(starts == [1: 2, 2: 1])
@@ -46,12 +46,12 @@ import Testing
 @MainActor @Test func windowNotificationsOnlyQueryOwnerForFocus() {
     var queries = 0
     func event(_ name: String) -> WindowObserverRegistry.Event {
-        .init(notification: name) { queries += 1; return 42 }
+        .init(notification: name, pid: 7) { queries += 1; return 42 }
     }
     #expect(event(kAXFocusedWindowChangedNotification) == .focusChanged(42))
     #expect(event(kAXMainWindowChangedNotification) == .focusChanged(42))
     #expect(event(kAXWindowCreatedNotification) == .created)
-    #expect(event(kAXTitleChangedNotification) == .titleChanged)
+    #expect(event(kAXTitleChangedNotification) == .titleChanged(7, nil))
     #expect(event(kAXUIElementDestroyedNotification) == .visibilityChanged)
     #expect(event(kAXWindowMiniaturizedNotification) == .visibilityChanged)
     #expect(event(kAXWindowDeminiaturizedNotification) == .visibilityChanged)

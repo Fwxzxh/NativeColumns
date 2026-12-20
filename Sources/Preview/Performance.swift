@@ -5,6 +5,26 @@ import Columns
 @MainActor
 final class Performance {
     static let shared = Performance()
+    enum Stage: String, CaseIterable {
+        case drain, cacheRefresh, scan, focusRead, focusApply, tabPreparation, tabTitleRead
+    }
+
+    private var stages: [Stage: LatencyStats] = [:]
+
+    // Arrow stages are synchronous CPU/wait time, not presentation latency.
+    // Title reads happen later, when a visible tab bar needs a label.
+    func measure<T>(_ stage: Stage, enabled: Bool = true, _ operation: () -> T) -> T {
+        guard enabled else { return operation() }
+        let start = CACurrentMediaTime()
+        let result = operation()
+        stages[stage, default: LatencyStats()].append(CACurrentMediaTime() - start)
+        return result
+    }
+
+    var stageSummary: [String: [String: Double]] {
+        Dictionary(uniqueKeysWithValues: Stage.allCases.map { ($0.rawValue, stages[$0]?.summary ?? ["count": 0]) })
+    }
+
     var motion = MotionTelemetry()
     private var dispatch = LatencyStats()
     private var handler = LatencyStats()
@@ -57,6 +77,7 @@ final class Performance {
 
     private func save() {
         let data: [String: Any] = [
+            "stagesMs": stageSummary,
             "queueMs": dispatch.summary, "handlerMs": handler.summary,
             "firstPositionWriteMs": movement.summary, "finishedMs": completed.summary,
             "cacheHits": hits, "arrowScans": scans, "skippedFrames": skipped,

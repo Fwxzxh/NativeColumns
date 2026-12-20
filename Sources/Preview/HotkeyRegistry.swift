@@ -24,6 +24,27 @@ final class HotkeyRegistry {
     func contains(_ command: Command) -> Bool { commands[command] != nil }
     func canSend(_ target: SpaceTarget) -> Bool { transfers[target] != nil }
 
+    // The requested scope survives even when every navigation chord is occupied.
+    private(set) var navigationEnabled = false
+    private(set) var needsNavigationRetry = false
+
+    func updateNavigation(_ enabled: Bool, refresh: Bool = false, reserved: @autoclosure () -> Set<KeyChord>,
+                          resolve: (Shortcut) -> Shortcut) -> Set<Command>? {
+        guard enabled != navigationEnabled || (enabled && refresh) else { return nil }
+        navigationEnabled = enabled
+        guard enabled else {
+            needsNavigationRetry = false
+            for binding in Shortcut.navigation { unregister(binding.command) }
+            return []
+        }
+        let missing = Shortcut.navigation.filter { !contains($0.command) }.map(resolve)
+        let blocked = reserved()
+        let failed = register(missing, reserved: blocked)
+        // System reservations only change when the keyboard configuration changes.
+        needsNavigationRetry = missing.contains { failed.contains($0.command) && !blocked.contains($0.chord) }
+        return failed
+    }
+
     func register(_ bindings: [Shortcut], reserved: Set<KeyChord>) -> Set<Command> {
         var conflicts = Set<Command>()
         for binding in bindings where !contains(binding.command) {

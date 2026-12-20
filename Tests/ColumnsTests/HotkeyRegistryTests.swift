@@ -72,3 +72,74 @@ import Testing
     registry.unregister(old.command)
     #expect(active.isEmpty)
 }
+
+@MainActor @Test func navigationBurstDoesNotRetryBusyShortcutsUntilRefresh() throws {
+    let busy = try #require(Shortcut.navigation.first { $0.command == .right })
+    var occupied = true
+    var reservations = 0
+    var resolutions = 0
+    var releases = 0
+    let registry = HotkeyRegistry { chord, _ in
+        reservations += 1
+        if occupied && chord == busy.chord { return nil }
+        return { releases += 1; return true }
+    }
+    func update(_ enabled: Bool, refresh: Bool = false) -> Set<Command>? {
+        registry.updateNavigation(enabled, refresh: refresh, reserved: []) { key in
+            resolutions += 1
+            return key
+        }
+    }
+    #expect(update(true) == [.right])
+    #expect(registry.needsNavigationRetry)
+    let count = Shortcut.navigation.count
+    for _ in 0..<60 { #expect(update(true) == nil) }
+    #expect(reservations == count)
+    #expect(resolutions == count)
+    occupied = false
+    #expect(update(true, refresh: true) == [])
+    #expect(reservations == count + 1)
+    #expect(resolutions == count + 1)
+    #expect(registry.contains(.right))
+    #expect(!registry.needsNavigationRetry)
+    #expect(update(false) == [])
+    #expect(update(false) == nil)
+    #expect(releases == count)
+    #expect(registry.count == 0)
+}
+
+@MainActor @Test func navigationRecoversWhenAllShortcutsWereUnavailable() {
+    var occupied = true
+    let registry = HotkeyRegistry { _, _ in
+        guard !occupied else { return nil }
+        return { true }
+    }
+    let all = Set(Shortcut.navigation.map(\.command))
+    let first = registry.updateNavigation(true, reserved: [], resolve: { $0 })
+    #expect(first == all)
+    #expect(registry.navigationEnabled && registry.needsNavigationRetry)
+    #expect(registry.count == 0)
+    occupied = false
+    let recovered = registry.updateNavigation(true, refresh: true, reserved: [], resolve: { $0 })
+    #expect(recovered == [])
+    #expect(registry.count == all.count)
+    #expect(!registry.needsNavigationRetry)
+    _ = registry.updateNavigation(false, reserved: [], resolve: { $0 })
+    occupied = true
+    _ = registry.updateNavigation(true, reserved: [], resolve: { $0 })
+    _ = registry.updateNavigation(false, reserved: [], resolve: { $0 })
+    #expect(!registry.navigationEnabled && !registry.needsNavigationRetry)
+}
+
+@MainActor @Test func systemReservedOverrideWaitsForKeyboardChange() throws {
+    let override = try Shortcut(command: .left, binding: "alt+h")
+    let registry = HotkeyRegistry { _, _ in { true } }
+    func resolve(_ key: Shortcut) -> Shortcut { key.command == .left ? override : key }
+    let blocked = registry.updateNavigation(true, reserved: [override.chord], resolve: resolve)
+    #expect(blocked == [.left])
+    #expect(!registry.needsNavigationRetry)
+    #expect(!registry.contains(.left))
+    let available = registry.updateNavigation(true, refresh: true, reserved: [], resolve: resolve)
+    #expect(available == [])
+    #expect(registry.contains(.left))
+}

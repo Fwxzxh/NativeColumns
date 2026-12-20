@@ -85,7 +85,9 @@ private final class TabPanel: NSPanel {
 @MainActor
 final class TabBars {
     private var panels: [UInt32: TabPanel] = [:]
-    private var items: [UInt32: MenuWindow] = [:]
+    private var members: [UInt32: Window] = [:]
+    private var sharedOwners = Set<pid_t>()
+    private var presentation = TabPresentationCache()
     var choose: ((SavedWindow) -> Void)?
 
     func hide() {
@@ -95,33 +97,42 @@ final class TabBars {
     func clear() {
         hide()
         panels.removeAll()
-        items.removeAll()
+        members.removeAll()
+        sharedOwners.removeAll()
+        presentation = TabPresentationCache()
     }
 
-    func prepare(_ strip: Strip, windows: [Window]) {
+    func prepare(_ strip: Strip, windows: [Window], refreshTitles: Bool) {
         let ids = Set(strip.tabGroups.flatMap(\.ids))
         guard !ids.isEmpty else { clear(); return }
-        let members = windows.filter { ids.contains($0.id) }
-        let counts = Dictionary(grouping: members, by: { $0.record.pid })
-        var next: [UInt32: MenuWindow] = [:]
-        for w in members {
-            if let item = items[w.id], item.record.matches(w.record),
-               counts[w.record.pid]?.count == 1, !item.name.contains(" — ") {
-                next[w.id] = item
-                continue
-            }
-            var name = w.app.localizedName ?? "Ventana"
-            if (counts[w.record.pid]?.count ?? 0) > 1 {
-                let title = attribute(w.ax, kAXTitleAttribute) as? String ?? ""
-                name += " — " + (title.isEmpty ? String(w.id) : title)
-            }
-            next[w.id] = MenuWindow(record: w.record, name: name, icon: w.app.icon)
+        var seen = Set<pid_t>()
+        sharedOwners.removeAll(keepingCapacity: true)
+        members.removeAll(keepingCapacity: true)
+        for window in windows where ids.contains(window.id) {
+            members[window.id] = window
+            if !seen.insert(window.record.pid).inserted { sharedOwners.insert(window.record.pid) }
         }
-        items = next
+        // Full scans also cover applications that omit title notifications.
+        presentation.retain(ids, refreshTitles: refreshTitles)
+    }
+
+    func titleChanged(owner: pid_t, element: AXUIElement?) -> Bool {
+        guard sharedOwners.contains(owner) else { return false }
+        let id = element.flatMap { ax in
+            members.values.first { $0.record.pid == owner && CFEqual($0.ax, ax) }?.id
+        }
+        return presentation.invalidateTitle(owner: owner, window: id)
+    }
+
+    private func item(_ window: Window) -> MenuWindow {
+        presentation.item(for: window.record, needsTitle: sharedOwners.contains(window.record.pid),
+                          name: window.app.localizedName ?? "Ventana", icon: window.app.icon) {
+            Performance.shared.measure(.tabTitleRead) { attribute(window.ax, kAXTitleAttribute) as? String }
+        }
     }
 
     func sync(_ strip: Strip, frames: [UInt32: CGRect], desktop: Desktop, preferences: Preferences) {
-        guard !items.isEmpty, let screen = NSScreen.screens.first,
+        guard !members.isEmpty, let screen = NSScreen.screens.first,
               Desktop.currentID() == desktop.id else { hide(); return }
         var live = Set<UInt32>()
         let timing = Timing(style: preferences.motionStyle, speed: preferences.motionSpeed, distance: 140,
@@ -134,18 +145,19 @@ final class TabBars {
         }
         for group in strip.tabGroups {
             guard let key = group.ids.min(), let frame = frames[group.selected],
-                  group.ids.allSatisfy({ frames[$0] == frame && items[$0]?.record.space == desktop.id })
+                  group.ids.allSatisfy({ frames[$0] == frame && members[$0]?.record.space == desktop.id })
             else { continue }
             let visible = frame.intersection(desktop.area)
             guard visible.width >= 96, desktop.contains(group.selected) else { continue }
             let width = min(visible.width, 8 + 152 * CGFloat(group.ids.count))
             let rect = CGRect(x: (visible.midX - width / 2).rounded(),
                               y: screen.frame.maxY - frame.minY + 6, width: width, height: 34)
-            let row = TabRow(items: group.ids.compactMap { items[$0] }, selection: group.selected,
+            let labels = group.ids.compactMap { id in members[id].map { item($0) } }
+            let row = TabRow(items: labels, selection: group.selected,
                              width: width, accent: Color(nsColor: preferences.accent.color),
                              motion: motion) { [weak self] record in
                 guard let self, self.panels[key]?.isVisible == true,
-                      self.items[record.id]?.record.matches(record) == true,
+                      self.members[record.id]?.record.matches(record) == true,
                       Desktop.currentID() == record.space else { return }
                 self.choose?(record)
             }

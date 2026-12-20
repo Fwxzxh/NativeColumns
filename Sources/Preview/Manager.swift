@@ -236,29 +236,25 @@ final class Manager: NSObject, ApplicationRuntime {
 
     private func register(_ bindings: [Shortcut]) -> Bool {
         let failed = hotkeys.register(bindings.map { keyboard.resolved($0) }, reserved: keyboard.system.reserved)
-        let conflicts = keyboard.conflicts.subtracting(bindings.map(\.command)).union(failed)
-        if conflicts != keyboard.conflicts { keyboard.conflicts = conflicts }
+        publishConflicts(failed, for: bindings)
         return failed.isEmpty
     }
 
-    @discardableResult
-    func navigation(_ enabled: Bool) -> Bool {
-        defer {
-            let unavailable = enabled ? Shortcut.navigation.filter { !hotkeys.contains($0.command) }.count : 0
-            if monitor.preferences.unavailable != unavailable { monitor.preferences.unavailable = unavailable }
-            let ready = Shortcut.navigation.prefix(2).allSatisfy { hotkeys.contains($0.command) }
-            if monitor.preferences.arrows != ready {
-                monitor.preferences.arrows = ready
-                monitor.schedule()
-            }
+    private func publishConflicts(_ failed: Set<Command>, for bindings: [Shortcut]) {
+        let conflicts = keyboard.conflicts.subtracting(bindings.map(\.command)).union(failed)
+        if conflicts != keyboard.conflicts { keyboard.conflicts = conflicts }
+    }
+
+    func navigation(_ enabled: Bool, refresh: Bool = false) {
+        guard let failed = hotkeys.updateNavigation(enabled, refresh: refresh, reserved: keyboard.system.reserved,
+                                                    resolve: { keyboard.resolved($0) }) else { return }
+        if enabled { publishConflicts(failed, for: Shortcut.navigation) }
+        if monitor.preferences.unavailable != failed.count { monitor.preferences.unavailable = failed.count }
+        let ready = hotkeys.contains(.left) && hotkeys.contains(.right)
+        if monitor.preferences.arrows != ready {
+            monitor.preferences.arrows = ready
+            monitor.schedule()
         }
-        if enabled {
-            if hotkeys.count == Command.allCases.count { return true }
-            _ = register(Shortcut.navigation)
-            return true
-        }
-        for binding in Shortcut.navigation { hotkeys.unregister(binding.command) }
-        return true
     }
 
     func checkSendKeys() -> Int {
@@ -294,7 +290,7 @@ final class Manager: NSObject, ApplicationRuntime {
             let windows = Window.scan(desktop)
             let minimums = Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0.minimum) })
             guard let strip = journal.resume(windows.map(\.record), in: desktop.area, minimums: minimums),
-                  Desktop.current()?.id == desktop.id else { return }
+                  desktop.isCurrent else { return }
             layouts[desktop.id] = strip
             run(.tile)
         }
@@ -547,7 +543,8 @@ final class Manager: NSObject, ApplicationRuntime {
             // Skip the navigation debounce for the first window of an app.
             let opening = owner.map { !managedOwners.contains($0) } ?? false
             focusChanged(after: opening ? 0 : 24)
-        case .titleChanged:
+        case let .titleChanged(owner, element):
+            if monitor.tabs.titleChanged(owner: owner, element: element) { monitor.schedule() }
             if Window.rules.contains(where: { $0.scope == .title }) { schedule() }
         case .created:
             cache.invalidate()
@@ -626,19 +623,24 @@ final class Manager: NSObject, ApplicationRuntime {
                 return
             }
         }
-        animation.drain()
+        let arrow = eventTime != nil
+        let stats = Performance.shared
+        stats.measure(.drain, enabled: arrow) { animation.drain() }
         if command == .restore { layoutWork.cancel(); restore(desktop, Window.scan(desktop, restoring: journal)); return }
         var pending = false
-        let cached = cache.lookup(on: desktop, navigating: eventTime != nil, refresh: Window.refreshNavigation)
+        let cached = cache.lookup(on: desktop, navigating: arrow) { windows, desktop in
+            stats.measure(.cacheRefresh) { Window.refreshNavigation(windows, on: desktop) }
+        }
         var floating: [Window] = []
         var windows: [Window]
         if let cached {
             windows = cached
-            Performance.shared.hits += 1
+            stats.hits += 1
         } else {
-            windows = Window.scan(desktop, fading: fading, onFloating: { floating.append($0) },
-                                  pending: { pending = true })
-            if eventTime != nil { Performance.shared.scans += 1 }
+            windows = stats.measure(.scan, enabled: arrow) {
+                Window.scan(desktop, fading: fading, onFloating: { floating.append($0) }, pending: { pending = true })
+            }
+            if arrow { stats.scans += 1 }
         }
         // The Space may have changed while waiting for AX responses.
         guard cached != nil || Desktop.currentID() == desktop.id else { return }
@@ -657,7 +659,7 @@ final class Manager: NSObject, ApplicationRuntime {
             guard let focused = floatingTarget?.id ?? Window.focusedID(),
                   let w = windows.first(where: { $0.id == focused }),
                   floatingTarget.map({ $0.matches(w.record) }) ?? true,
-                  let layout = layouts[desktop.id], Desktop.current()?.id == desktop.id else { return }
+                  let layout = layouts[desktop.id], desktop.isCurrent else { return }
             animation.cancel()
             cache.invalidate()
             let saved = journal
@@ -730,7 +732,7 @@ final class Manager: NSObject, ApplicationRuntime {
             retries += 1
             let retry = retries
             layoutWork.schedule(after: .milliseconds(400)) { [weak self] in
-                guard let self, Desktop.current()?.id == desktop.id else { return }
+                guard let self, desktop.isCurrent else { return }
                 if self.layouts[desktop.id] == nil && command == .tile {
                     self.run(.tile, retry: retry)
                 } else { self.run(nil) }
@@ -741,7 +743,7 @@ final class Manager: NSObject, ApplicationRuntime {
             && journal.snapshots?[desktop.id] != nil { return }
         let ids = windows.map(\.id)
         guard let first = ids.first else { navigation(false); return }
-        let focused = Window.focusedID()
+        let focused = stats.measure(.focusRead, enabled: arrow) { Window.focusedID() }
         let eligible = focused.map { ids.contains($0) } ?? false
         let reflow = command == nil && lastSpace == desktop.id && layouts[desktop.id] != nil
             && Set(lastIDs) != Set(ids)
@@ -765,11 +767,11 @@ final class Manager: NSObject, ApplicationRuntime {
                 animation.handoff = nil
             }
         }
-        if layouts[desktop.id] != nil && !navigation(eligible && ids.count > 1) { NSSound.beep(); return }
+        let returning = layouts[desktop.id] == nil
+        if !returning { navigation(eligible && ids.count > 1) }
         if command == nil {
             if lastSpace == desktop.id && ids == lastIDs && lastIDs.first == front { return }
         }
-        let returning = layouts[desktop.id] == nil
         let widths = cached != nil ? [:] : Dictionary(uniqueKeysWithValues: windows.compactMap { window in
             window.initialWidth.map { (window.id, $0) }
         })
@@ -816,8 +818,8 @@ final class Manager: NSObject, ApplicationRuntime {
         }
         let participants = windows.filter { frames[$0.id] != nil }
         guard let selected = participants.first(where: { $0.id == focus }),
-              Desktop.current()?.id == desktop.id else { return }
-        guard navigation(eligible && ids.count > 1) else { NSSound.beep(); return }
+              desktop.isCurrent else { return }
+        if returning { navigation(eligible && ids.count > 1) }
         // Back up every window before moving it, including the incoming and outgoing edges.
         let before = journal
         for w in participants { journal.remember(w.record) }
@@ -854,12 +856,14 @@ final class Manager: NSObject, ApplicationRuntime {
         } else if eligible || recalled?.current == selected.id {
             spaceFocus.remember(selected.record)
         }
-        monitor.tabs.prepare(strip, windows: participants)
+        stats.measure(.tabPreparation, enabled: arrow) {
+            monitor.tabs.prepare(strip, windows: participants, refreshTitles: cached == nil)
+        }
         monitor.schedule()
         if let closed {
             recoverAfterClose(closed, target: selected, began: ProcessInfo.processInfo.systemUptime)
         }
-        guard eligible, Desktop.current()?.id == desktop.id else { return }
+        guard eligible, desktop.isCurrent else { return }
         // Restore the stacking order of other tab groups before raising the focused window.
         // AXRaise does not require activating the background application.
         if command == .tile {
@@ -873,7 +877,9 @@ final class Manager: NSObject, ApplicationRuntime {
         }
         if command == nil && ids.first == focus { return }
         guard animation.handoff == nil else { return }
-        raise(selected, activate: command != nil && focus != actual, reason: command.map { String(describing: $0) } ?? "reconcile")
+        stats.measure(.focusApply, enabled: arrow) {
+            raise(selected, activate: command != nil && focus != actual, reason: command.map { String(describing: $0) } ?? "reconcile")
+        }
     }
 
     private static func noClick(since began: TimeInterval) -> Bool {
@@ -951,14 +957,17 @@ final class Manager: NSObject, ApplicationRuntime {
 extension Manager {
     private func refreshKeyboard(force: Bool) {
         let next = NativeKeys.read()
-        guard force || next != keyboard.system else { return }
-        let navigating = Shortcut.navigation.contains { hotkeys.contains($0.command) }
+        guard force || next != keyboard.system else {
+            if hotkeys.needsNavigationRetry { navigation(true, refresh: true) }
+            return
+        }
         let floatingKey = hotkeys.contains(.toggleFloating) || monitor.preferences.managed
         keyboard.system = next
-        for key in keyboard.bindings where next.reserved.contains(key.chord) { hotkeys.unregister(key.command) }
-        keyboard.conflicts = Set(keyboard.bindings.filter { next.reserved.contains($0.chord) }.map(\.command))
+        let reserved = keyboard.bindings.filter { next.reserved.contains($0.chord) }
+        for key in reserved { hotkeys.unregister(key.command) }
+        keyboard.conflicts = Set(reserved.map(\.command))
         _ = register(Shortcut.global)
-        if navigating { navigation(true) }
+        if hotkeys.navigationEnabled { navigation(true, refresh: true) }
         if floatingKey { _ = register(Shortcut.floating) }
         updateSendKeys()
     }

@@ -114,7 +114,10 @@ if CommandLine.arguments.contains("--manage") || Bundle.main.bundleIdentifier ==
         print("Mission Control",system.spaces.count,"reservados",system.reserved.count)
         for shortcut in KeyboardModel().bindings where system.reserved.contains(shortcut.chord) { print("Reservado",shortcut.title) }
         for target in SpaceTarget.allCases where system.reserved.contains(target.proposed) { print("Reservado",target.name) }
-        guard manager.registerKeys(), manager.checkFloatingKey(), manager.navigation(true), manager.navigation(false), manager.navigation(true) else { print("Atajo ocupado"); exit(2) }
+        guard manager.registerKeys(), manager.checkFloatingKey() else { print("Atajo ocupado"); exit(2) }
+        manager.navigation(true)
+        manager.navigation(false)
+        manager.navigation(true)
         print("Envío disponibles",manager.checkSendKeys(),"de",SpaceTarget.allCases.count)
         guard manager.registeredCount == Command.allCases.count else { print("Atajo ocupado"); exit(2) }
         print("\(manager.registeredCount) de \(Command.allCases.count) atajos disponibles")

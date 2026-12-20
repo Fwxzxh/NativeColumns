@@ -13,6 +13,9 @@ struct Desktop {
               space["type"] as? Int == 0, let id = space["ManagedSpaceID"] as? UInt64 else { return nil }
         return id
     }
+    // Revalidate the Space and display topology without reading the screen geometry again.
+    var isCurrent: Bool { Self.currentID() == id && NSScreen.screens.count == 1 }
+
     static func current() -> Desktop? {
         currentID().flatMap { onSingleScreen(id: $0) }
     }

@@ -4,15 +4,15 @@ import AppKit
 final class WindowObserverRegistry {
     enum Event: Equatable {
         case focusChanged(pid_t?)
-        case titleChanged
+        case titleChanged(pid_t, AXUIElement?)
         case created
         case visibilityChanged
 
-        init(notification: String, owner: () -> pid_t?) {
+        init(notification: String, pid: pid_t, element: AXUIElement? = nil, owner: () -> pid_t?) {
             switch notification {
             case kAXFocusedWindowChangedNotification, kAXMainWindowChangedNotification:
                 self = .focusChanged(owner())
-            case kAXTitleChangedNotification: self = .titleChanged
+            case kAXTitleChangedNotification: self = .titleChanged(pid, element)
             case kAXWindowCreatedNotification: self = .created
             default: self = .visibilityChanged
             }
@@ -24,6 +24,8 @@ final class WindowObserverRegistry {
 
     // AX stores an unretained context. Keep it alive until the source is detached.
     @MainActor final class Subscription {
+        fileprivate let pid: pid_t
+        fileprivate init(pid: pid_t) { self.pid = pid }
         fileprivate var receive: ((Event) -> Void)?
         fileprivate var cancel: Cancel?
 
@@ -54,7 +56,7 @@ final class WindowObserverRegistry {
             subscriptions.removeValue(forKey: pid)?.stop()
         }
         for pid in owners where subscriptions[pid] == nil {
-            let subscription = Subscription()
+            let subscription = Subscription(pid: pid)
             guard let cancel = subscribe(pid, subscription) else { continue }
             subscription.cancel = cancel
             subscription.receive = receive
@@ -68,7 +70,7 @@ final class WindowObserverRegistry {
             guard let context else { return }
             MainActor.assumeIsolated {
                 let subscription = Unmanaged<Subscription>.fromOpaque(context).takeUnretainedValue()
-                subscription.send(Event(notification: notification as String) {
+                subscription.send(Event(notification: notification as String, pid: subscription.pid, element: element) {
                     var owner: pid_t = 0
                     return AXUIElementGetPid(element, &owner) == .success ? owner : nil
                 })

@@ -20,6 +20,18 @@ ncwm="$HOME/Applications/NativeColumns.app/Contents/MacOS/NativeColumns"
 - **Rendimiento.** `performance N` mide el proceso del gestor durante N segundos, con un máximo residente observado cada 200 ms y CPU media donde 100 % equivale a un núcleo. Tanto `watch` como `performance` admiten de 1 a 120 segundos enteros. Sin duración, `performance` solo consulta el resumen guardado de navegación. El campo `navigation` es acumulativo y puede ser nulo o anterior al arranque. Revisa `savedAt` y `savedSinceLaunch`. Espera dos segundos después del último atajo. Consulta el [perfil local](navigation-profile-0.34.md) para interpretar tiempos y muestras.
 - **Restauración.** `test layout` oculta dos de tres ventanas simuladas y las recupera después de 60 segundos simulados. Comprueba el orden final en las cuatro combinaciones. Esta prueba no toca el escritorio ni necesita Accesibilidad.
 
+## Tiempos de navegación
+
+`--debug performance` incluye `navigation.stagesMs` si el gestor guardó datos con esta versión. Cada etapa conserva hasta 256 muestras. `count` indica cuántas muestras contiene el resumen. Los tiempos están en milisegundos.
+
+- `drain`: espera de escrituras pendientes antes de leer la geometría.
+- `cacheRefresh` y `scan`: actualización desde WindowServer y escaneo completo, respectivamente. Una actualización fallida puede producir ambas muestras.
+- `focusRead` y `focusApply`: consulta del foco y aplicación inmediata del foco. La segunda no incluye transferencias diferidas.
+- `tabPreparation`: preparación de los grupos de pestañas sin consultar títulos.
+- `tabTitleRead`: lectura individual de un título al mostrar una barra visible. Puede ocurrir sin pulsar una flecha. El gestor no guarda el texto del título en el diagnóstico.
+
+Salvo `tabTitleRead`, estas etapas corresponden a los atajos de flecha izquierda y derecha. No todas se ejecutan en cada pulsación. No sumes sus percentiles para estimar la latencia total ni el tiempo hasta que la pantalla muestra el movimiento.
+
 ## Traslado entre escritorios
 
 Para una prueba visual elige un destino existente distinto del escritorio actual en `status`. El número corresponde al orden de Mission Control.
