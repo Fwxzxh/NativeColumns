@@ -1,7 +1,6 @@
 import AppKit
 import Carbon.HIToolbox
 import Columns
-import SpaceBridge
 
 @MainActor
 final class Manager: NSObject, ApplicationRuntime {
@@ -12,6 +11,7 @@ final class Manager: NSObject, ApplicationRuntime {
 
     private var keyboard: KeyboardModel { monitor.preferences.keyboard }
     private let hotkeys = HotkeyRegistry()
+    private let transfer = WindowTransfer()
     private var movingWindow = false
     private var watchingKeys: Timer?
     private var focusWatch: Timer?
@@ -1068,48 +1068,22 @@ extension Manager {
         expectedFocus = nil
         movingWindow = true
         keyboard.message = "Enviando al escritorio \(info.number)…"
-        // Mission Control requires the focused window on the active desktop.
-        // Keep the existing ID-based CLI route for other sources.
-        if #available(macOS 27, *), Desktop.currentID() == desktop.id, Window.focusedID() == record.id {
-            let transfer = MissionTransfer(window: record.id, owner: record.pid, source: desktop,
-                                           destination: info, spaces: SpaceInfo.list())
-            Task { @MainActor in
-                let outcome = await transfer.perform()
-                self.confirmMove(record, app: app, from: desktop, to: info, attempt: 0, route: outcome)
-            }
-            return true
-        }
-        guard NCRequestMove(record.id, info.id) else {
+        return transfer.request(record, app: app, from: desktop, to: info) { [weak self] outcome in
+            guard let self else { return }
             movingWindow = false
-            Diagnostics.recordMove(source: desktop, destination: info, outcome: "requestRejected", checks: 0)
-            moveError("macOS rechazó el traslado.")
-            return false
-        }
-        confirmMove(record, app: app, from: desktop, to: info, attempt: 0)
-        return true
-    }
-
-    private func confirmMove(_ record: SavedWindow, app: NSRunningApplication, from source: Desktop,
-                             to destination: SpaceInfo,
-                             attempt: Int, route: String = "bridge") {
-        let target = Desktop(id: destination.id, area: source.area)
-        guard !app.isTerminated, target.contains(record.id) else {
-            if attempt < 12 && !app.isTerminated {
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) { [weak self] in
-                    self?.confirmMove(record, app: app, from: source, to: destination, attempt: attempt + 1, route: route)
-                }
-            } else {
-                movingWindow = false
-                Diagnostics.recordMove(source: source, destination: destination,
-                                       outcome: app.isTerminated ? "appExited" : "destinationUnconfirmed",
-                                       checks: app.isTerminated ? attempt : attempt + 1, route: route)
+            switch outcome {
+            case .requestRejected:
+                moveError("macOS rechazó el traslado.")
+            case .appExited, .destinationUnconfirmed:
                 moveError("No se pudo confirmar el destino. Comprueba Mission Control.")
                 syncNavigation()
+            case .confirmed:
+                completeMove(record, from: desktop, to: info)
             }
-            return
         }
-        movingWindow = false
-        Diagnostics.recordMove(source: source, destination: destination, outcome: "confirmed", checks: attempt + 1, route: route)
+    }
+
+    private func completeMove(_ record: SavedWindow, from source: Desktop, to destination: SpaceInfo) {
         journal.depart(record, to: destination.id, tiled: settings.modes[destination.key] == .tiling)
         if var strip = layouts[source.id] {
             strip.removeForTransfer(record.id)
