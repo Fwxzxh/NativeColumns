@@ -82,6 +82,7 @@ final class Manager: NSObject, ApplicationRuntime {
     private var retries = 0
     private var scan = SpaceScan()
     private let scanRetry = DeferredWork()
+    private var spaceGeneration = 0
     private var spaceSync: DispatchWorkItem?
     private var spaceFocus = SpaceFocus()
     private var returnWork: DispatchWorkItem?
@@ -101,6 +102,10 @@ final class Manager: NSObject, ApplicationRuntime {
         catch { throw .journal }
         guard registerKeys() else { throw .hotkeys }
         requestQuit = onQuit
+        keyboard.replace = { [weak self] binding in
+            guard let self else { throw AgentError.usage }
+            try self.hotkeys.replace(binding)
+        }
         keyboard.refresh = { [weak self] in self?.refreshKeyboard(force: true) }
         keyboard.send = { [weak self] in self?.sendWindow($0) }
         if #available(macOS 27, *) {
@@ -114,18 +119,26 @@ final class Manager: NSObject, ApplicationRuntime {
         let center = NSWorkspace.shared.notificationCenter
         center.addObserver(self, selector: #selector(spaceChanged(_:)), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
         center.addObserver(self, selector: #selector(applicationActivated(_:)), name: NSWorkspace.didActivateApplicationNotification, object: nil)
-        for name in [NSWorkspace.didHideApplicationNotification, NSWorkspace.didUnhideApplicationNotification,
-                     NSWorkspace.didTerminateApplicationNotification] {
+        center.addObserver(self, selector: #selector(processExited(_:)),
+                           name: NSWorkspace.didTerminateApplicationNotification, object: nil)
+        for name in [NSWorkspace.didHideApplicationNotification, NSWorkspace.didUnhideApplicationNotification] {
             center.addObserver(self, selector: #selector(schedule), name: name, object: nil)
         }
         animation.onHandoffCancelled = { [weak self] in self?.schedule() }
         animation.onHandoff = { [weak self] in self?.completeHandoff($0) }
+        animation.menuProgress = { [weak self] in self?.monitor.menuFocus.scrollProgress($0) }
         animation.stateChanged = { [weak self] moving in self?.monitor.setScrolling(moving) }
         monitor.frames = { [weak self] space in self?.diagramFrames[space] ?? [:] }
         monitor.quickCommand = { [weak self] command in self?.run(command) }
         monitor.jump = { [weak self] item in self?.focusFromMenu(item) }
-        monitor.tabs.choose = monitor.jump
+        monitor.tabs.choose = { [weak self] item in
+            guard let self, self.spaceSync == nil,
+                  self.layouts[item.space]?.tabGroups.contains(where: { $0.ids.contains(item.id) }) == true,
+                  self.journal.exceptions?.contains(where: { $0.matches(item) }) != true else { return }
+            self.focusFromMenu(item)
+        }
         monitor.layout = { [weak self] space in self?.layouts[space] }
+        monitor.menuSnapshot = { [weak self] space in self?.journal.snapshots?[space] }
         monitor.preferences.quit = { [weak self] in self?.quit() }
         monitor.preferences.toggleWindow = { [weak self] in self?.run(.toggleFloating) }
         monitor.preferences.toggle = { [weak self] in
@@ -222,7 +235,7 @@ final class Manager: NSObject, ApplicationRuntime {
     }
 
     private func register(_ bindings: [Shortcut]) -> Bool {
-        let failed = hotkeys.register(bindings, reserved: keyboard.system.reserved)
+        let failed = hotkeys.register(bindings.map { keyboard.resolved($0) }, reserved: keyboard.system.reserved)
         let conflicts = keyboard.conflicts.subtracting(bindings.map(\.command)).union(failed)
         if conflicts != keyboard.conflicts { keyboard.conflicts = conflicts }
         return failed.isEmpty
@@ -287,7 +300,18 @@ final class Manager: NSObject, ApplicationRuntime {
         }
     }
 
+    @objc private func processExited(_ notification: Notification) {
+        defer { schedule() }
+        guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              let launch = app.launchDate else { return }
+        let before = journal
+        if journal.removeFloating(pid: app.processIdentifier, launched: launch), !save() { journal = before }
+    }
+
     @objc private func spaceChanged(_ notification: Notification) {
+        spaceGeneration &+= 1
+        let generation = spaceGeneration
+        monitor.syncMenuSpace()
         firstWindowWork?.cancel()
         returnWork?.cancel()
         let entering = notification.name == NSWorkspace.activeSpaceDidChangeNotification
@@ -308,11 +332,11 @@ final class Manager: NSObject, ApplicationRuntime {
         navigation(false)
         lastSpace = nil
         let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
+            guard let self, generation == self.spaceGeneration else { return }
             self.spaceSync = nil
             let destination = Desktop.currentID()
             self.syncNavigation()
-            if entering, let destination {
+            if entering, let destination, generation == self.spaceGeneration, Desktop.currentID() == destination {
                 self.checkReturnFocus(destination, began: began)
             }
         }
@@ -323,9 +347,11 @@ final class Manager: NSObject, ApplicationRuntime {
     // WindowServer and AX can settle at different times after Mission Control.
     // Retry briefly if the overlay is still visible or the target isn't ready.
     private func checkReturnFocus(_ space: UInt64, began: TimeInterval, attempt: Int = 0) {
+        let generation = spaceGeneration
         let work = DispatchWorkItem { [weak self] in
-            self?.returnWork = nil
-            guard let self, !self.movingWindow, AXIsProcessTrusted(),
+            guard let self, generation == self.spaceGeneration else { return }
+            self.returnWork = nil
+            guard !self.movingWindow, AXIsProcessTrusted(),
                   let desktop = Desktop.current(), desktop.id == space,
                   let layout = self.layouts[space], !self.animation.isRunning,
                   NSEvent.pressedMouseButtons == 0 else { return }
@@ -347,9 +373,7 @@ final class Manager: NSObject, ApplicationRuntime {
                                                        focused: focused, visible: visible),
                   let selected = windows.first(where: { $0.id == target.id }) else { retry(); return }
             guard Window.focusReading() == reading, desktop.contains(target.id), Desktop.currentID() == space,
-                  NSEvent.pressedMouseButtons == 0,
-                  CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDown)
-                    > ProcessInfo.processInfo.systemUptime - began else { return }
+                  generation == self.spaceGeneration, Self.noClick(since: began) else { return }
             self.activateWindow(selected, reason: "spaceReturn")
         }
         returnWork = work
@@ -446,6 +470,7 @@ final class Manager: NSObject, ApplicationRuntime {
     }
 
     @objc private func applicationActivated(_ note: Notification) {
+        monitor.syncMenuSpace()
         firstWindowWork?.cancel()
         guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
               app.activationPolicy == .regular, !managedOwners.contains(app.processIdentifier),
@@ -817,6 +842,7 @@ final class Manager: NSObject, ApplicationRuntime {
         animation.apply(participants, frames: frames, desktop: desktop, travel: travel, reflow: reflow, arrivals: arrivals,
                         opening: opening, style: animate ? config.motionStyle : .instant, speed: config.motionSpeed, mode: config.writeMode,
                         eventTime: eventTime)
+        if animation.isRunning, !reflow { monitor.scrollMenu(desktop, focus: focus) }
         // Mail can spend hundreds of milliseconds resigning key status. Its
         // synchronous AX position writes must finish before deactivation.
         if eligible, command != nil, command != .tile, focus != actual, animation.isRunning,
@@ -838,6 +864,7 @@ final class Manager: NSObject, ApplicationRuntime {
         // AXRaise does not require activating the background application.
         if command == .tile {
             for group in strip.tabGroups where !group.ids.contains(focus) {
+                guard Desktop.currentID() == desktop.id, desktop.contains(group.selected) else { return }
                 guard ids.first(where: group.ids.contains) != group.selected,
                       let top = participants.first(where: { $0.id == group.selected }),
                       group.ids.allSatisfy({ frames[$0] == frames[group.selected] }) else { continue }
@@ -928,8 +955,8 @@ extension Manager {
         let navigating = Shortcut.navigation.contains { hotkeys.contains($0.command) }
         let floatingKey = hotkeys.contains(.toggleFloating) || monitor.preferences.managed
         keyboard.system = next
-        for key in Shortcut.all where next.reserved.contains(key.chord) { hotkeys.unregister(key.command) }
-        keyboard.conflicts = Set(Shortcut.all.filter { next.reserved.contains($0.chord) }.map(\.command))
+        for key in keyboard.bindings where next.reserved.contains(key.chord) { hotkeys.unregister(key.command) }
+        keyboard.conflicts = Set(keyboard.bindings.filter { next.reserved.contains($0.chord) }.map(\.command))
         _ = register(Shortcut.global)
         if navigating { navigation(true) }
         if floatingKey { _ = register(Shortcut.floating) }
@@ -939,7 +966,7 @@ extension Manager {
     func updateSendKeys() {
         let system = keyboard.system
         let allowed = keyboard.supported && system.verified && AXIsProcessTrusted()
-        keyboard.busy = hotkeys.updateSendKeys(enabled: allowed ? keyboard.enabled : [], reserved: system.reserved)
+        keyboard.busy = hotkeys.updateSendKeys(enabled: allowed ? keyboard.enabled : [], reserved: system.reserved, bindings: keyboard.bindings)
     }
 
     private func moveError(_ reason: String) {

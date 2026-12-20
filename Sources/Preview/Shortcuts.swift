@@ -90,3 +90,46 @@ extension Shortcut {
         }
     }
 }
+
+extension Shortcut {
+    var name: String { String(describing: command) }
+    static let keyNames: [String:Int] = {
+        var keys = ["left":123, "right":124, "down":125, "up":126, "home":115, "end":119,
+                    "tab":48, "space":49, "return":36, "escape":53, "delete":51, "`":50]
+        for (code, letter) in Array("asdfhgzxcv§bqweryt123465=97-80]ou[ip↩lj'k;\\,/nm.").enumerated()
+            where code != 36 { keys[String(letter)] = code }
+        return keys
+    }()
+    static let masks = [("ctrl",controlKey), ("alt",optionKey), ("shift",shiftKey), ("cmd",cmdKey)]
+
+    var binding: String {
+        let key = Self.keyNames.first { $0.value == code }!.key
+        return (Self.masks.compactMap { (name, mask) in modifiers & UInt32(mask) != 0 ? name : nil } + [key]).joined(separator: "+")
+    }
+
+    init(command: Command, binding: String) throws {
+        var parts = binding.lowercased().components(separatedBy: "+")
+        guard let key = parts.popLast(), let code = Self.keyNames[key], !parts.isEmpty,
+              Set(parts).count == parts.count else { throw AgentError.usage }
+        var flags: UInt32 = 0
+        for part in parts {
+            guard let mask = Self.masks.first(where: { $0.0 == part })?.1 else { throw AgentError.usage }
+            flags |= UInt32(mask)
+        }
+        guard flags != UInt32(shiftKey) else { throw AgentError.usage }
+        self.command = command
+        self.code = code
+        modifiers = flags
+    }
+
+    func validate(against others: [Shortcut], system: NativeKeys, transfers: Set<SpaceTarget>) throws {
+        if let other = others.first(where: { $0.command != command && $0.chord == chord }) {
+            throw AgentError("shortcut_conflict", "Ya lo usa \(other.title).")
+        }
+        if let target = transfers.first(where: { $0.proposed == chord }) {
+            throw AgentError("shortcut_conflict", "Ya lo usa Enviar ventana · \(target.name).")
+        }
+        guard system.verified else { throw AgentError("shortcuts_unavailable", "No se pudieron verificar los atajos de macOS.") }
+        guard !system.reserved.contains(chord) else { throw AgentError("shortcut_conflict", "Reservado por macOS.") }
+    }
+}

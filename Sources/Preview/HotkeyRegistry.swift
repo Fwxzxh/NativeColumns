@@ -5,7 +5,7 @@ import Columns
 final class HotkeyRegistry {
     nonisolated static let signature: UInt32 = 0x4E434F4C
     nonisolated static let sendSignature: UInt32 = 0x4E435350
-    typealias Release = () -> Void
+    typealias Release = () -> Bool
     typealias Reserve = (KeyChord, EventHotKeyID) -> Release?
     private let reserve: Reserve
     private var commands: [Command: Release] = [:]
@@ -15,7 +15,7 @@ final class HotkeyRegistry {
         var ref: EventHotKeyRef?
         guard RegisterEventHotKey(UInt32(chord.code), chord.modifiers, id,
                                   GetApplicationEventTarget(), 0, &ref) == noErr, let ref else { return nil }
-        return { _ = UnregisterEventHotKey(ref) }
+        return { UnregisterEventHotKey(ref) == noErr }
     }) {
         self.reserve = reserve
     }
@@ -37,8 +37,21 @@ final class HotkeyRegistry {
         return conflicts
     }
 
+    func replace(_ binding: Shortcut) throws {
+        let id = EventHotKeyID(signature: Self.signature, id: binding.command.rawValue)
+        guard let release = reserve(binding.chord, id) else {
+            throw AgentError("shortcut_conflict", "Otra aplicación usa esta combinación.")
+        }
+        guard let old = commands[binding.command] else { _ = release(); return }
+        guard old() else {
+            _ = release()
+            throw AgentError("shortcut_busy", "No se pudo liberar el atajo anterior.")
+        }
+        commands[binding.command] = release
+    }
+
     func unregister(_ command: Command) {
-        commands.removeValue(forKey: command)?()
+        _ = commands.removeValue(forKey: command)?()
     }
 
     private func reserveTransfer(_ target: SpaceTarget) -> Release? {
@@ -49,21 +62,21 @@ final class HotkeyRegistry {
         var count = 0
         for target in SpaceTarget.allCases where !reserved.contains(target.proposed) {
             if let release = reserveTransfer(target) {
-                release()
+                _ = release()
                 count += 1
             }
         }
         return count
     }
 
-    func updateSendKeys(enabled: Set<SpaceTarget>, reserved: Set<KeyChord>) -> Set<SpaceTarget> {
-        let blocked = reserved.union(Shortcut.all.map(\.chord))
+    func updateSendKeys(enabled: Set<SpaceTarget>, reserved: Set<KeyChord>, bindings: [Shortcut] = Shortcut.all) -> Set<SpaceTarget> {
+        let blocked = reserved.union(bindings.map(\.chord))
         var busy = Set<SpaceTarget>()
         for target in SpaceTarget.allCases {
             let collision = blocked.contains(target.proposed)
             if collision { busy.insert(target) }
             guard enabled.contains(target), !collision else {
-                transfers.removeValue(forKey: target)?()
+                _ = transfers.removeValue(forKey: target)?()
                 continue
             }
             guard !canSend(target) else { continue }

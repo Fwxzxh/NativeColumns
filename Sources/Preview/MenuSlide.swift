@@ -10,68 +10,408 @@ enum MenuSlide: Equatable {
         self = current.number > previous.number ? .fromRight : .fromLeft
     }
 
-    // Align the outgoing edge with the incoming diagram. The viewport
-    // already has its destination width, even for a narrow-to-wide jump.
-    func offsets(old: CGFloat, new: CGFloat, progress: CGFloat) -> (outgoing: CGFloat, incoming: CGFloat) {
-        let p = min(1, max(0, progress))
-        let travel = new + 3
-        switch self {
-        case .fromRight: return (new - old - travel * p, travel * (1 - p))
-        case .fromLeft: return (travel * p, -travel * (1 - p))
-        }
+    static func duration(style: MotionStyle, speed: Double) -> Double {
+        (style == .smooth ? 0.38 : 0.35) / min(1.5, max(0.5, speed))
     }
 
-    @MainActor func frame(from old: NSImage, to new: NSImage, progress: CGFloat) -> NSImage {
-        let x = offsets(old: old.size.width, new: new.size.width, progress: progress)
-        let size = new.size
-        let image = NSImage(size: size, flipped: false) { _ in
-            for (icon, offset) in [(old, x.outgoing), (new, x.incoming)] {
-                let y = (size.height - icon.size.height) / 2
-                icon.draw(at: NSPoint(x: offset, y: y), from: .zero, operation: .sourceOver, fraction: 1)
-            }
-            return true
+    static func curve(style: MotionStyle, floating: Bool) -> CAMediaTimingFunction? {
+        guard let curve = style.layerCurve else { return nil }
+        if floating { return CAMediaTimingFunction(controlPoints: 0.34, 0, 0.25, 1) }
+        return style == .native ? CAMediaTimingFunction(controlPoints: 0.26, 0.32, 0.22, 1) : curve
+    }
+}
+
+
+struct MenuMotion {
+    var timing = MenuTiming()
+    var diagramMS = 380.0
+    var numberMS = 390.0
+    var depth = 0.10
+    var braking = 0.29
+    var landingBraking = 0.34
+    var unified = true
+    var landingOnly = true
+}
+
+// Each track clips its own part of the same native bitmap. This keeps the
+// resting baseline and the viewport marker without redrawing the text.
+@MainActor private final class MenuTrack {
+    let layer = CALayer()
+    private let vertical: Bool
+    private var cards: [UInt64: CALayer] = [:]
+
+    init(vertical: Bool) {
+        self.vertical = vertical
+        layer.masksToBounds = true
+        layer.name = vertical ? "number" : "diagram"
+    }
+
+    func clear() {
+        layer.sublayers = nil
+        cards.removeAll()
+    }
+
+    func refresh(_ id: UInt64, with fresh: CALayer, recenter: Bool = true) {
+        guard let card = cards[id] else { return }
+        card.contents = fresh.contents
+        card.contentsRect = fresh.contentsRect
+        card.bounds = fresh.bounds
+        if recenter { card.position = CGPoint(x: layer.bounds.midX, y: layer.bounds.midY) }
+    }
+
+    func slide(from previous: UInt64, to current: UInt64, old: CALayer?, fresh: CALayer,
+               direction: MenuSlide, duration: Double, curve: CAMediaTimingFunction, depth: CGFloat, unified: Bool = false) {
+        let center = CGPoint(x: layer.bounds.midX, y: layer.bounds.midY)
+        let axis: WritableKeyPath<CGPoint, CGFloat> = vertical ? \.y : \.x
+        let extent = vertical ? layer.bounds.height : layer.bounds.width
+        let sign: CGFloat = direction == .fromRight ? 1 : -1
+        if let old {
+            old.position = center
+            layer.addSublayer(old)
+            cards[previous] = old
         }
-        image.isTemplate = true
-        return image
+        let reversing = cards[current] != nil
+        for (id, card) in cards {
+            if let shown = card.presentation() {
+                card.position = shown.position
+                card.transform = shown.transform
+                card.opacity = shown.opacity
+            }
+            card.removeAllAnimations()
+            if id != current && !(reversing && id == previous) && !layer.bounds.intersects(card.frame) {
+                card.removeFromSuperlayer()
+                cards[id] = nil
+            }
+        }
+        if reversing {
+            refresh(current, with: fresh, recenter: false)
+        } else {
+            let edge = cards.values.reduce(extent / 2) { result, card in
+                let half = (vertical ? extent : card.bounds.width) / 2
+                return max(result, (card.position[keyPath: axis] - center[keyPath: axis]) * sign + half)
+            }
+            fresh.position = center
+            fresh.position[keyPath: axis] += sign * (edge + extent / 2)
+            let start = 1 - depth * 0.4
+            fresh.setAffineTransform(CGAffineTransform(scaleX: start, y: start))
+            layer.addSublayer(fresh)
+            cards[current] = fresh
+        }
+        guard let target = cards[current] else { return }
+        let distance = target.position[keyPath: axis] - center[keyPath: axis]
+        let continuing = old == nil && abs(distance) > extent
+        let movement = continuing ? CAMediaTimingFunction(controlPoints: 0.24, 0.48, 0.30, 1) : curve
+        for (id, card) in cards {
+            let incoming = id == current
+            let shift = CABasicAnimation(keyPath: vertical ? "position.y" : "position.x")
+            shift.fromValue = card.position[keyPath: axis]
+            let scale = CABasicAnimation(keyPath: "transform.scale")
+            scale.fromValue = card.transform.m11
+            let alpha = CABasicAnimation(keyPath: "opacity")
+            alpha.fromValue = card.opacity
+            card.position[keyPath: axis] -= distance
+            if vertical { card.position.x = center.x }
+            let factor = incoming ? 1 : 1 - depth
+            card.setAffineTransform(CGAffineTransform(scaleX: factor, y: factor))
+            card.opacity = incoming || unified ? 1 : 0.76
+            for animation in unified ? [shift] : [shift, scale, alpha] {
+                animation.duration = duration
+                animation.timingFunction = movement
+                card.add(animation, forKey: animation.keyPath)
+            }
+        }
+    }
+}
+
+@MainActor private struct MenuFrame {
+    let size: CGSize
+    let diagram: CALayer
+    let number: CALayer?
+
+    init(image: CGImage, size: CGSize, split: CGFloat) {
+        self.size = size
+        func part(_ x: CGFloat, _ width: CGFloat) -> CALayer {
+            let card = CALayer()
+            card.bounds = CGRect(x: 0, y: 0, width: width, height: size.height)
+            card.contents = image
+            card.contentsRect = CGRect(x: x / size.width, y: 0, width: width / size.width, height: 1)
+            return card
+        }
+        diagram = part(0, split)
+        number = split < size.width ? part(split, size.width - split) : nil
     }
 }
 
 @MainActor final class MenuAnimator {
-    private var timer: Timer?
-    private var destination: NSImage?
+    private let viewport = CALayer()
+    var presentingSpace: Bool { viewport.superlayer != nil }
+    private let diagram = MenuTrack(vertical: false)
+    private let number = MenuTrack(vertical: true)
+    var motion = MenuMotion()
 
-    func stop() {
-        timer?.invalidate()
-        timer = nil
-        destination = nil
+    init() {
+        viewport.masksToBounds = true
+        viewport.addSublayer(diagram.layer)
+        viewport.addSublayer(number.layer)
     }
 
-    func updateDestination(_ image: NSImage) -> Bool {
-        guard timer != nil else { return false }
-        destination = image
-        return true
+    private func arrange(_ frame: MenuFrame, parent: CALayer) {
+        if motion.unified {
+            viewport.frame = parent.bounds
+            diagram.layer.frame = viewport.bounds
+            number.clear()
+            return
+        }
+        viewport.frame = parent.bounds.insetBy(dx: (parent.bounds.width - frame.size.width) / 2, dy: 0)
+        let w = frame.diagram.bounds.width
+        diagram.layer.frame = frame.diagram.bounds
+        // Clip the roll to the central 16 points, preserving the native baseline.
+        let inset = max(0, floor((frame.size.height - 16) / 2))
+        number.layer.frame = CGRect(x: w, y: inset, width: frame.size.width - w,
+                                    height: frame.size.height - 2 * inset)
+        if frame.number == nil { number.clear() }
     }
 
-    func start(_ direction: MenuSlide, button: NSStatusBarButton, from old: NSImage,
-               to new: NSImage, timing: Timing) {
-        stop()
-        destination = new
-        let start = CACurrentMediaTime()
-        button.image = direction.frame(from: old, to: new, progress: 0)
-        let timer = Timer(timeInterval: 1.0 / 60, repeats: true) { [weak self, weak button] timer in
-            guard let self, let button else { timer.invalidate(); return }
-            MainActor.assumeIsolated {
-                guard let target = self.destination else { self.stop(); return }
-                let elapsed = CACurrentMediaTime() - start
-                if elapsed >= timing.duration || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-                    self.stop()
-                    button.image = target
-                } else {
-                    button.image = direction.frame(from: old, to: target, progress: timing.sample(at: elapsed).progress)
+    private weak var incomingDiagram: CALayer?
+    private var generation = 0
+    private var pendingLanding: (space: UInt64, start: () -> Void)?
+
+    func confirmLanding(on space: UInt64) {
+        guard let pendingLanding, pendingLanding.space == space else { return }
+        self.pendingLanding = nil
+        pendingLanding.start()
+    }
+
+    private(set) var image: NSImage?
+    private(set) var title = ""
+
+    // NSStatusBarButton still draws its content when isTransparent is set.
+    // Reserve the complete cell width with an empty image until the slide ends.
+    private func blank(_ button: NSStatusBarButton) {
+        let size = button.intrinsicContentSize
+        button.title = ""
+        button.image = NSImage(size: size, flipped: false) { _ in true }
+    }
+
+    private func stop(_ button: NSStatusBarButton) {
+        pendingLanding = nil
+        generation += 1
+        viewport.removeFromSuperlayer()
+        diagram.clear()
+        number.clear()
+        button.image = image
+        button.title = title
+    }
+
+    private func snapshot(_ button: NSStatusBarButton, splitNumber: Bool = false) -> MenuFrame? {
+        // Let AppKit render the cell in the same flipped coordinates, backing
+        // scale and text baseline it uses at rest. Exclude the hit padding.
+        button.window?.contentView?.layoutSubtreeIfNeeded()
+        let width = button.intrinsicContentSize.width
+        let bounds = button.bounds.insetBy(dx: (button.bounds.width - width) / 2, dy: 0)
+        guard width > 0, bounds.height > 0,
+              let bitmap = button.bitmapImageRepForCachingDisplay(in: bounds) else { return nil }
+        let hidden = viewport.isHidden
+        viewport.isHidden = true
+        button.cacheDisplay(in: bounds, to: bitmap)
+        viewport.isHidden = hidden
+        guard let image = bitmap.cgImage else { return nil }
+        // The native image has an inset even inside the intrinsic cell width.
+        // Split at the text rect so the final column never rolls with the digits.
+        var split = width
+        if splitNumber || !motion.unified, !button.title.isEmpty, let cell = button.cell {
+            let text = cell.titleRect(forBounds: button.bounds)
+            let icon = cell.imageRect(forBounds: button.bounds)
+            guard text.width > 0, text.minX >= icon.maxX else { return nil }
+            split = min(width, text.minX - bounds.minX)
+        }
+        return MenuFrame(image: image, size: bounds.size, split: split)
+    }
+
+    func update(_ button: NSStatusBarButton, image: NSImage?, title: String,
+                previous: SpaceInfo?, current: SpaceInfo?, layoutChanged: Bool,
+                style: MotionStyle, speed: Double, reduceMotion: Bool, floating: Bool,
+                arrival: CFTimeInterval? = nil) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        let direction = MenuSlide(previous: previous, current: current)
+        let parent = button.layer
+        let animate = !reduceMotion && style != .instant && parent != nil
+        let old = !(motion.unified && motion.landingOnly) && animate && direction != nil && viewport.superlayer == nil ? snapshot(button) : nil
+        let previousImage = self.image
+        let previousTitle = self.title
+        let visibilityChanged = self.title.isEmpty != title.isEmpty
+        self.image = image
+        self.title = title
+        // Refresh the incoming bitmap without restarting its motion or the roll.
+        if motion.unified, animate, !visibilityChanged, viewport.superlayer != nil,
+           let current, previous?.id == current.id {
+            if let incomingDiagram, previousTitle == title, previousImage?.size == image?.size {
+                button.image = image
+                button.title = title
+                if let updated = snapshot(button, splitNumber: true),
+                   updated.diagram.bounds == incomingDiagram.bounds {
+                    incomingDiagram.contents = updated.diagram.contents
+                    incomingDiagram.contentsRect = updated.diagram.contentsRect
                 }
+                blank(button)
+            }
+            return
+        }
+        button.image = image
+        if button.title != title { button.title = title }
+        guard animate, !visibilityChanged, let parent, let current, let previous,
+              let curve = MenuSlide.curve(style: style, floating: floating) else {
+            parent?.removeAnimation(forKey: kCATransition)
+            stop(button)
+            return
+        }
+        guard let direction else {
+            if viewport.superlayer != nil, let fresh = snapshot(button) {
+                arrange(fresh, parent: parent)
+                diagram.refresh(current.id, with: fresh.diagram)
+                if let label = fresh.number { number.refresh(current.id, with: label) }
+                blank(button)
+            } else if viewport.superlayer != nil {
+                stop(button)
+            } else if layoutChanged {
+                let fade = CATransition()
+                fade.type = .fade
+                fade.duration = Timing(style: style, speed: speed, distance: parent.bounds.width).duration
+                fade.timingFunction = style.layerCurve
+                parent.add(fade, forKey: kCATransition)
+            }
+            return
+        }
+        let landing = motion.unified && motion.landingOnly
+        var source: MenuFrame?
+        if landing {
+            button.image = previousImage
+            button.title = previousTitle
+            source = snapshot(button, splitNumber: true)
+            button.image = image
+            button.title = title
+        }
+        guard let fresh = snapshot(button, splitNumber: landing),
+              landing ? source != nil : (old != nil || viewport.superlayer != nil) else {
+            stop(button)
+            return
+        }
+        parent.removeAnimation(forKey: kCATransition)
+        if viewport.superlayer == nil { parent.addSublayer(viewport) }
+        arrange(fresh, parent: parent)
+        blank(button)
+        pendingLanding = nil
+        generation += 1
+        let token = generation
+        let finish: () -> Void = { [weak self, weak button] in
+            DispatchQueue.main.async {
+                guard let self, let button, self.generation == token else { return }
+                self.stop(button)
             }
         }
-        self.timer = timer
-        RunLoop.main.add(timer, forMode: .common)
+        let duration = MenuSlide.duration(style: style, speed: speed) * motion.diagramMS / 350
+        if landing, let source {
+            diagram.clear()
+            button.displayIfNeeded()
+            let card = CALayer()
+            card.bounds = CGRect(origin: .zero, size: fresh.size)
+            card.position = CGPoint(x: viewport.bounds.midX, y: viewport.bounds.midY)
+            diagram.layer.addSublayer(card)
+            // Keep the right edge fixed against the digit slot. The old and
+            // new diagrams can have different widths (floating vs tiled).
+            let lane = CALayer()
+            lane.masksToBounds = true
+            let width = max(source.diagram.bounds.width, fresh.diagram.bounds.width)
+            lane.frame = CGRect(x: fresh.diagram.bounds.width - width, y: 0,
+                                width: width, height: fresh.size.height)
+            card.addSublayer(lane)
+            let distance = (width + 2) * (direction == .fromRight ? 1 : -1)
+            incomingDiagram = fresh.diagram
+            let diagrams = [source.diagram, fresh.diagram]
+            for part in diagrams {
+                let offset = part === fresh.diagram ? distance : 0
+                part.frame.origin = CGPoint(x: width - part.bounds.width + offset, y: 0)
+                lane.addSublayer(part)
+            }
+            var digits: [CALayer] = []
+            if let outgoing = source.number, let incoming = fresh.number {
+                // Preserve the destination icon's alignment even across 9 ↔ 10.
+                let clip = CALayer()
+                clip.masksToBounds = true
+                let height: CGFloat = 16
+                clip.frame = CGRect(x: fresh.diagram.bounds.width, y: floor((fresh.size.height - height) / 2),
+                                    width: max(outgoing.bounds.width, incoming.bounds.width), height: height)
+                card.addSublayer(clip)
+                let delta = direction == .fromRight ? height : -height
+                outgoing.position = CGPoint(x: outgoing.bounds.midX, y: height / 2)
+                incoming.position = CGPoint(x: incoming.bounds.midX, y: height / 2 + delta)
+                digits = [outgoing, incoming]
+                for digit in digits { clip.addSublayer(digit) }
+            }
+            let easing = CAMediaTimingFunction(controlPoints: 0.20, 0.34, Float(motion.landingBraking), 1)
+            let rollDelay = Double(motion.timing.rollDelayMS) / 1000 / min(1.5, max(0.5, speed))
+            let rollDistance: CGFloat = direction == .fromRight ? -16 : 16
+            let marginSeconds = Double(motion.timing.delayMS) / 1000
+            let rollDuration = Double(motion.timing.rollMS) / 1000 / min(1.5, max(0.5, speed))
+            let start = {
+                CATransaction.begin()
+                CATransaction.setCompletionBlock(finish)
+                let now = CACurrentMediaTime()
+                let earliest = arrival.map { max(now, $0 + marginSeconds) } ?? now
+                for part in diagrams {
+                    let glide = CABasicAnimation(keyPath: "position.x")
+                    glide.fromValue = part.position.x
+                    glide.toValue = part.position.x - distance
+                    glide.beginTime = part.convertTime(earliest, from: nil)
+                    glide.duration = duration
+                    glide.timingFunction = easing
+                    glide.isRemovedOnCompletion = false
+                    glide.fillMode = .both
+                    part.add(glide, forKey: "position.x")
+                }
+                for digit in digits {
+                    let roll = CABasicAnimation(keyPath: "position.y")
+                    roll.fromValue = digit.position.y
+                    roll.toValue = digit.position.y + rollDistance
+                    roll.beginTime = digit.convertTime(earliest + rollDelay, from: nil)
+                    roll.duration = rollDuration
+                    roll.timingFunction = CAMediaTimingFunction(controlPoints: 0.32, 0.10, 0.30, 1)
+                    roll.fillMode = .both
+                    roll.isRemovedOnCompletion = false
+                    digit.add(roll, forKey: "position.y")
+                }
+                CATransaction.commit()
+            }
+            if let arrival {
+                pendingLanding = (current.id, start)
+                // Keep the full glide if the Space notification is late or absent.
+                let delay = max(0, arrival + 0.32 - CACurrentMediaTime())
+                DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                    guard let self, self.generation == token else { return }
+                    self.confirmLanding(on: current.id)
+                }
+            } else {
+                start()
+            }
+            return
+        }
+        CATransaction.setCompletionBlock(finish)
+        if motion.unified {
+            let glide = CAMediaTimingFunction(controlPoints: 0.28, 0.26, Float(motion.braking), 1)
+            diagram.slide(from: previous.id, to: current.id, old: old?.diagram, fresh: fresh.diagram,
+                          direction: direction, duration: duration, curve: glide, depth: 0, unified: true)
+            return
+        }
+        let easing = style == .native && !floating
+            ? CAMediaTimingFunction(controlPoints: 0.26, 0.32, Float(motion.braking), 1) : curve
+        diagram.slide(from: previous.id, to: current.id, old: old?.diagram, fresh: fresh.diagram,
+                      direction: direction, duration: duration, curve: easing, depth: motion.depth)
+        if let label = fresh.number {
+            number.slide(from: previous.id, to: current.id, old: old?.number, fresh: label,
+                         direction: direction, duration: motion.numberMS / 1000 / min(1.5, max(0.5, speed)),
+                         curve: CAMediaTimingFunction(controlPoints: 0.32, 0.10, 0.30, 1), depth: 0)
+        }
     }
 }

@@ -121,7 +121,8 @@ final class TabBars {
     }
 
     func sync(_ strip: Strip, frames: [UInt32: CGRect], desktop: Desktop, preferences: Preferences) {
-        guard !items.isEmpty, let screen = NSScreen.screens.first else { return }
+        guard !items.isEmpty, let screen = NSScreen.screens.first,
+              Desktop.currentID() == desktop.id else { hide(); return }
         var live = Set<UInt32>()
         let timing = Timing(style: preferences.motionStyle, speed: preferences.motionSpeed, distance: 140,
                             reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
@@ -136,13 +137,18 @@ final class TabBars {
                   group.ids.allSatisfy({ frames[$0] == frame && items[$0]?.record.space == desktop.id })
             else { continue }
             let visible = frame.intersection(desktop.area)
-            guard visible.width >= 96 else { continue }
+            guard visible.width >= 96, desktop.contains(group.selected) else { continue }
             let width = min(visible.width, 8 + 152 * CGFloat(group.ids.count))
             let rect = CGRect(x: (visible.midX - width / 2).rounded(),
                               y: screen.frame.maxY - frame.minY + 6, width: width, height: 34)
             let row = TabRow(items: group.ids.compactMap { items[$0] }, selection: group.selected,
                              width: width, accent: Color(nsColor: preferences.accent.color),
-                             motion: motion) { [weak self] in self?.choose?($0) }
+                             motion: motion) { [weak self] record in
+                guard let self, self.panels[key]?.isVisible == true,
+                      self.items[record.id]?.record.matches(record) == true,
+                      Desktop.currentID() == record.space else { return }
+                self.choose?(record)
+            }
             let panel = panels[key] ?? TabPanel()
             panels[key] = panel
             live.insert(key)

@@ -18,12 +18,17 @@ enum Accent: String, CaseIterable {
 @MainActor
 final class Preferences: ObservableObject {
     let keyboard = KeyboardModel()
+    @Published var menuTiming = UserDefaults.standard.data(forKey: "menuTiming").flatMap {
+        try? JSONDecoder().decode(MenuTiming.self, from: $0)
+    } ?? MenuTiming() {
+        didSet { UserDefaults.standard.set(try? JSONEncoder().encode(menuTiming), forKey: "menuTiming") }
+    }
     @Published var trusted = AXIsProcessTrusted()
     @Published var checkedAt = Date()
     var arrowStatus: String {
         if !trusted { return "Las flechas requieren Accesibilidad" }
         if !available { return "Flechas desactivadas en este escritorio" }
-        if !managed { return "Pulsa ⌥T para activar las columnas y las flechas" }
+        if !managed { return "Pulsa \(keyboard.label(.tile)) para activar las columnas y las flechas" }
         return arrows ? "Flechas activas" : "Flechas inactivas · Se requieren dos ventanas y foco en una columna"
     }
 

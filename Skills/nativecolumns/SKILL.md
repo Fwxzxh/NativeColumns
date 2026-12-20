@@ -50,6 +50,17 @@ Para probar el traslado cuando se haya solicitado, elige en `status` un escritor
 
 En macOS 27, usa el mismo paquete que el gestor abierto. Avisa de que se abrirá Mission Control y el puntero se moverá unos segundos. La prueba crea y cierra su propia ventana temporal. Comprueba `route`, `confirmed` y `observed`. Si aparece `destinationUnconfirmed`, comunica origen, destino y resultado. Evita reintentos automáticos y no uses ventanas personales como sustituto.
 
+## Ajustes y atajos desde 0.60 y 0.61
+
+Consulta `"$ncwm" appearance show` y `"$ncwm" shortcuts show` antes de modificar preferencias. Aplica solo las claves solicitadas, comprueba el resultado y respeta los valores anteriores en pruebas temporales. Ejemplo de los tiempos predeterminados de la barra, en milisegundos a 1×, con el parámetro de frenado de la curva.
+
+```sh
+"$ncwm" appearance set delayMS=140 slideMS=380 braking=0.34 rollDelayMS=90 rollMS=220
+"$ncwm" appearance set focusMS=180 viewportMS=0 focusCurve=follow
+```
+
+Son ajustes persistentes. Usa `shortcuts set COMMAND ctrl+alt+k` y `shortcuts reset COMMAND` para una acción concreta. Ante `shortcut_conflict`, conserva la combinación anterior e informa del conflicto. MCP ofrece `appearance_show`, `shortcuts_show` y, con escritura, `appearance_set` con valores de texto, `shortcut_set` con command y binding y `shortcut_reset` con command.
+
 ## Inspección y reglas desde 0.36
 
 Consulta `"$ncwm" --help` para ver la sintaxis. Cada comando devuelve JSON. Los comandos de agente devuelven `error` y `message` con código de salida 2 si fallan. Usa el binario instalado y firmado. Evita editar los archivos JSON a mano.
@@ -152,7 +163,7 @@ Desde 0.48, ante una passkey oculta en Ardia, consulta primero `"$ncwm" zorder a
 
 ## Computer Use y MCP desde 0.52
 
-Si el cliente ya dispone del servidor local NativeColumns, usa `overview`, `find` y `wait_settled`. Para cambios solicitados usa `focus` con el ID actual y el número de escritorio, `visit_space` o `navigate`. El servidor se inicia con `"$ncwm" mcp --read-only` para consultas o con `"$ncwm" mcp` para permitir navegación. Respeta las restricciones del cliente.
+Si el cliente ya dispone del servidor local NativeColumns, usa `overview`, `find` y `wait_settled`. Para cambios solicitados usa `focus` con el ID actual y el número de escritorio, `visit_space` o `navigate`. El servidor se inicia con `"$ncwm" mcp --read-only` para consultas o con `"$ncwm" mcp` para permitir navegación y edición de preferencias. Respeta las restricciones del cliente.
 
 Para interacción visual abre `"$ncwm" navigator show` (⌃⌥Espacio). Busca con `nativecolumns.search` o selecciona `nativecolumns.space.N` y localiza `nativecolumns.window.N.ID` en el grupo `nativecolumns.column.C`. AXPress en el botón de ventana cambia el foco. Seleccionar el escritorio solo cambia la vista previa. Para visitarlo usa `nativecolumns.visit`. Cierra con Esc o `"$ncwm" navigator hide` y vuelve a consultar la geometría antes de hacer clic. Evita deducir el destino por coordenadas si está fuera de pantalla, cubierto o en una pestaña oculta.
 

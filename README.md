@@ -1,4 +1,4 @@
-# NativeColumns 0.58
+# NativeColumns 0.64
 
 Gestor experimental para macOS con un monitor y escritorios de Mission Control. El icono de la barra de menús muestra la distribución y el número del escritorio actual. Haz clic para abrir el centro de control o usa ⌃⌥, para abrir Configuración.
 
@@ -21,6 +21,42 @@ mkdir -p "$HOME/Applications"
 ditto .build/NativeColumns.app "$HOME/Applications/NativeColumns.app"
 open "$HOME/Applications/NativeColumns.app"
 ```
+
+## Integración continua
+
+[GitHub Actions](.github/workflows/ci.yml) prueba cada push y pull request. Para reproducir la comprobación en macOS, ejecuta `Scripts/ci.sh`. El [ZIP de prueba](docs/DEVELOPMENT.md#integración-continua) tiene firma ad hoc. Para conservar los permisos de Accesibilidad usa la compilación local de **Primeros pasos**.
+
+## Ajustes en caliente y atajos
+
+Con el gestor abierto, la CLI y MCP leen y actualizan las mismas preferencias que el panel. Los valores persisten entre reinicios. Los cambios de movimiento afectan a la siguiente animación. Para volver a tu configuración, guarda primero el resultado de `appearance show` y vuelve a aplicar los valores anteriores.
+
+```sh
+ncwm="$HOME/Applications/NativeColumns.app/Contents/MacOS/NativeColumns"
+"$ncwm" appearance show
+"$ncwm" appearance set delayMS=140 slideMS=380 braking=0.34 rollDelayMS=90 rollMS=220
+"$ncwm" appearance set focusMS=180 viewportMS=0 focusCurve=follow
+"$ncwm" shortcuts show
+"$ncwm" shortcuts set navigator ctrl+alt+k
+"$ncwm" shortcuts reset navigator
+```
+
+| Ajuste | Valores |
+|---|---|
+| `delayMS`, `rollDelayMS` | 0–500 ms desde la llegada estimada del escritorio y desde el inicio del deslizamiento, respectivamente |
+| `slideMS`, `rollMS` | 100–650 ms a velocidad normal |
+| `focusMS` | 0–650 ms para el foco y las pestañas. Por defecto 180 ms. Con 0 el cambio es inmediato |
+| `viewportMS` | Con 0 (predeterminado), la barra inferior sigue el desplazamiento real o usa `focusMS` si no hay desplazamiento. De 1 a 650 ms fija una duración independiente |
+| `focusCurve` | `follow` usa el estilo global. También admite `native`, `smooth` y `spring` |
+| `braking` | 0.32–0.95, coordenada horizontal del segundo punto de control de la curva |
+| `style`, `speed` | native, smooth, spring o instant y multiplicador 0.5–1.5 |
+| `mode` | serial, parallel, adaptive o async |
+| `accent` | blue, mint, orange, purple o pink |
+| `thickness`, `manualRadius`, `borderGap` | 1–5, 0–48 y 0–8 puntos |
+| `compactBar`, `showSpaceNumber`, `outline`, `animateOutline`, `automaticRadius`, `continuousCorners` | true o false |
+
+En **Atajos → NativeColumns**, pulsa el lápiz para editar o restablecer cada comando. Usa al menos uno de `ctrl`, `alt`, `cmd`, opcionalmente `shift` y una tecla física ANSI. Se aceptan letras, dígitos, puntuación y `left`, `right`, `up`, `down`, `space`, `tab`, `home`, `end`, `return`, `escape` y `delete`. Los atajos de esta guía son los predeterminados. La app comprueba duplicados, envíos habilitados, reservas del sistema y disponibilidad de registro global. Los atajos internos de otras apps pueden quedar ocultos a macOS. Las teclas propias de Mission Control se siguen configurando en macOS.
+
+MCP acepta valores de texto en `appearance_set` (por ejemplo, `{"delayMS":"140"}`). `shortcut_set` recibe `command` y `binding`. `shortcut_reset` recibe solo `command`. Consulta los nombres con `shortcuts_show`. El servidor de solo lectura incluye `appearance_show` y `shortcuts_show` y excluye las tres operaciones de escritura.
 
 ## Navegador de ventanas y Computer Use
 
@@ -50,7 +86,7 @@ El ejecutable de la aplicación ofrece un servidor por entrada y salida estánda
 }
 ```
 
-El modo de solo lectura ofrece `context`, `overview` (opcionalmente `space`), `find` (`query`, opcionalmente `space`) y `wait_settled` (`timeout` de 1 a 30 segundos). Comparte con el cliente nombres de apps, identificadores, geometría y distribución. Quita `--read-only` solo si el agente puede cambiar el foco y el escritorio. Se añaden `ensure_visible` y `focus` (`id` y opcionalmente `space`), `visit_space` (`space`) y `navigate` (`direction`). Ningún modo ofrece ejecución arbitraria de comandos ni edición de reglas.
+El modo de solo lectura ofrece `appearance_show`, `shortcuts_show`, `context`, `overview` (opcionalmente `space`), `find` (`query`, opcionalmente `space`) y `wait_settled` (`timeout` de 1 a 30 segundos). Comparte con el cliente nombres de apps, identificadores, geometría y distribución. Quita `--read-only` solo si el agente puede cambiar el foco, el escritorio, la apariencia y los atajos. Se añaden `ensure_visible` y `focus` (`id` y opcionalmente `space`), `visit_space` (`space`) y `navigate` (`direction`). Ningún modo ofrece ejecución arbitraria de comandos ni edición de reglas.
 
 ### Medir la búsqueda de ventanas desde 0.57
 
@@ -110,9 +146,13 @@ Si recibes `window_not_visible` o `point_unconfirmed`, comprueba si hay un panel
 
 En tiling, la distribución **Adaptable** usa entre 24 y 64 pt según las proporciones de las columnas y el área útil de la pantalla. Muestra hasta ocho columnas y tres filas por columna alrededor del foco. La celda rellena identifica la ventana enfocada. Cuando parte de la distribución queda fuera de pantalla, la línea inferior marca el tramo visible. El panel mide entre 332 y 400 pt. Su miniatura usa la misma referencia y permite desplazarse por toda la distribución.
 
-Al pasar del escritorio 1 al 4, la miniatura nueva entra por la derecha. Al volver del 4 al 1 entra por la izquierda. El indicador hace un fundido al cambiar de modo o reorganizar columnas. Cambiar solo el foco actualiza la marca al instante. Las transiciones usan las curvas del borde y la velocidad configurada. Se desactivan con Instantáneo o Reducir movimiento de macOS.
+La miniatura anterior sale mientras la nueva entra por la derecha al avanzar o por la izquierda al retroceder. La miniatura arranca rápido y frena gradualmente durante un recorrido de 380 ms con el estilo nativo a velocidad normal. El número gira en su propio espacio hacia arriba al avanzar y hacia abajo al retroceder. El salto es directo, sin mostrar escritorios intermedios. El indicador hace un fundido al cambiar de modo o reorganizar columnas. Al cambiar de ventana, el relleno se desplaza y adopta el tamaño de la nueva celda. Al cambiar de pestaña se mueve la marca superior. Si vuelves a cambiar de foco durante la transición, el movimiento continúa desde la posición visible. La barra inferior sigue el desplazamiento de las ventanas. Las transiciones respetan la velocidad configurada. Se desactivan con Instantáneo o Reducir movimiento de macOS.
 
-En **General → Barra de menús** puedes elegir **Compacta** para volver al icono de 22 pt y hasta tres columnas, u ocultar el número del escritorio. Dos rectángulos superpuestos indican modo flotante y un triángulo de alerta indica que falta Accesibilidad.
+La barra reserva un ancho fijo para cada combinación de tamaño y número visible. Si macOS permite observar el teclado, la barra reconoce atajos numerados únicos de Mission Control por código y modificadores, sin leer texto ni guardar pulsaciones. Prepara el destino fuera del área visible de la miniatura y espera la notificación de cambio de escritorio para iniciar el frenado, con un margen de 140 ms desde la llegada prevista para la actualización de la barra y una espera máxima si falta la señal. Comprueba el escritorio real para corregir predicciones fallidas. Con gestos o sin acceso al teclado, actualiza el indicador al confirmar el escritorio sin añadir otro movimiento.
+
+En **General → Barra de menús** puedes elegir **Compacta** para volver al icono de 22 pt y hasta tres columnas, u ocultar el número del escritorio. En modo flotante, la miniatura muestra la posición y superposición de hasta cinco ventanas del escritorio (tres en Compacta). La ventana enfocada aparece rellena y un marco punteado indica que no hay ventanas visibles propias del escritorio. Un triángulo de alerta indica que falta Accesibilidad.
+
+En **General → Barra de menús → Laboratorio de movimiento** puedes comparar dos indicadores temporales. A muestra el deslizamiento completo de 300 ms. B muestra solo el frenado final. Puedes ajustar la duración y el frenado de B. Los cambios se ven en la siguiente transición. Pasa el cursor por los indicadores para identificarlos. El laboratorio usa escritorios simulados y descarta los ajustes al cerrar.
 
 El centro de control usa la geometría de la distribución y los iconos de las apps. Haz clic en una miniatura para enfocar su ventana, incluso si está fuera del área visible. Desplázate por la miniatura cuando haya muchas columnas o filas. Las ventanas flotantes compatibles aparecen en una lista. El panel no captura imágenes del contenido.
 

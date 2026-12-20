@@ -58,6 +58,7 @@ final class ScrollAnimation: NSObject {
 
     var onHandoffCancelled: (() -> Void)?
     var onHandoff: ((Handoff) -> Void)?
+    var menuProgress: ((Double) -> Void)?
     var stateChanged: ((Bool) -> Void)?
     var isRunning: Bool { link != nil }
 
@@ -194,6 +195,7 @@ final class ScrollAnimation: NSObject {
                                               first: first, final: elapsed >= timing.duration)
         if !renderFrame { stats.skipped += 1 }
         let done = renderFrame && render(elapsed: elapsed, desktop: desktop, immediate: immediate)
+        if renderFrame { menuProgress?(progress) }
         let end = CACurrentMediaTime()
         stats.motion.endFrame(start: now, end: end, target: target, interval: interval, skipped: !renderFrame)
         if renderFrame { budget.completed(cost: end - now) }

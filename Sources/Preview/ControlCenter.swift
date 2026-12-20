@@ -7,59 +7,58 @@ struct MenuGlyph: Equatable {
     let trusted: Bool
     let available: Bool
     var compact = false
+    var floatingMap: FloatingMap?
 
-    func image() -> NSImage? {
+    var floating: Bool { trusted && available && diagram == nil }
+
+    func image(previousWidth: CGFloat? = nil, pose: MenuPose? = nil) -> NSImage? {
+        if floating { return FloatingMap.image(floatingMap, compact: compact, previousWidth: previousWidth) }
         let icon: NSImage?
         if !trusted || !available || (diagram?.count ?? 0) == 0 {
             let symbol =
                 !trusted
                 ? "exclamationmark.triangle"
-                : (!available ? "rectangle.dashed" : (diagram == nil ? "rectangle.on.rectangle" : "rectangle"))
+                : (!available ? "rectangle.dashed" : "rectangle")
             icon = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
         } else {
             let width: CGFloat = compact ? 22 : diagram!.barWidth
             let size = CGSize(width: width, height: compact ? 16 : 18)
             let cells = diagram!.cells(size: CGSize(width: width, height: 16), compact: true, focus: focus)
             let viewport = compact ? nil : diagram!.viewport(in: cells)
+            let state = pose ?? MenuPose(cells: cells, focus: focus, compact: compact, viewport: viewport)
             icon = NSImage(size: size, flipped: true) { _ in
+                func outline(_ box: CGRect) -> NSBezierPath {
+                    let r = min(1.7, box.width / 3, box.height / 3)
+                    return NSBezierPath(roundedRect: box, xRadius: r, yRadius: r)
+                }
                 NSColor.black.set()
                 for cell in cells {
-                    var box = cell.rect.insetBy(dx: compact ? 0.85 : 1.1, dy: 0.85)
-                        .offsetBy(dx: 0, dy: !compact && viewport == nil ? 1 : 0)
-                    if let index = cell.tabs.firstIndex(of: cell.id) {
-                        // Use a sliding thumb when individual tabs would be narrower than a pixel.
-                        let step = box.width / CGFloat(cell.tabs.count)
-                        let thumb = min(box.width / 2, max(1.6, step - 0.7))
-                        let x = (box.width - thumb) * CGFloat(index) / CGFloat(cell.tabs.count - 1)
+                    let box = MenuPose.box(cell, compact: compact, marker: state.marker != nil)
+                    if let first = cell.tabs.first, let thumb = state.thumbs[first] {
                         NSColor.black.withAlphaComponent(0.36).setFill()
-                        let track = CGRect(x: box.minX, y: box.minY, width: box.width, height: 2.5)
-                        if step >= 2.5 {
-                            for i in cell.tabs.indices where i != index {
-                                let segment = CGRect(x: box.minX + (box.width - thumb) * CGFloat(i)
-                                    / CGFloat(cell.tabs.count - 1), y: box.minY, width: thumb, height: 2.5)
-                                NSBezierPath(roundedRect: segment, xRadius: 0.7, yRadius: 0.7).fill()
+                        if box.width / CGFloat(cell.tabs.count) >= 2.5 {
+                            for i in cell.tabs.indices {
+                                let segment = MenuPose.thumb(box, i, cell.tabs.count)
+                                if segment != thumb {
+                                    NSBezierPath(roundedRect: segment, xRadius: 0.7, yRadius: 0.7).fill()
+                                }
                             }
                         } else {
+                            let track = CGRect(x: box.minX, y: box.minY, width: box.width, height: 2.5)
                             NSBezierPath(roundedRect: track, xRadius: 1, yRadius: 1).fill()
                         }
                         NSColor.black.setFill()
-                        let selected = CGRect(x: box.minX + x, y: box.minY, width: thumb, height: 2.5)
-                        NSBezierPath(roundedRect: selected, xRadius: 0.7, yRadius: 0.7).fill()
-                        box = box.divided(atDistance: 4.5, from: .minYEdge).remainder
+                        NSBezierPath(roundedRect: thumb, xRadius: 0.7, yRadius: 0.7).fill()
                     }
-                    let r = min(1.7, box.width / 3, box.height / 3)
-                    let path = NSBezierPath(roundedRect: box, xRadius: r, yRadius: r)
-                    if cell.id == focus {
-                        path.fill()
-                    } else {
+                    let body = MenuPose.body(cell, box)
+                    if body != state.focus {
+                        let path = outline(body)
                         path.lineWidth = 1.1
                         path.stroke()
                     }
                 }
-                if let viewport {
-                    let marker = CGRect(
-                        x: viewport.lowerBound, y: 16.5, width: viewport.upperBound - viewport.lowerBound,
-                        height: 1.5)
+                if let focus = state.focus { outline(focus).fill() }
+                if let marker = state.marker {
                     NSBezierPath(roundedRect: marker, xRadius: 0.75, yRadius: 0.75).fill()
                 }
                 return true
@@ -84,6 +83,7 @@ enum MenuAction {
 }
 
 struct ControlView: View {
+    @ObservedObject var keyboard: KeyboardModel
     let number: Int?
     let trusted: Bool
     let available: Bool
@@ -110,7 +110,7 @@ struct ControlView: View {
                         Label(
                             tiled ? "Tiling" : "Flotante",
                             systemImage: tiled ? "rectangle.split.2x1" : "rectangle.on.rectangle")
-                    }.controlSize(.small).help("Alternar modo · ⌥⇧L")
+                    }.controlSize(.small).help("Alternar modo · \(keyboard.label(.toggleLayout))")
                 }
             }
             if !trusted || !available {
@@ -174,21 +174,21 @@ struct ControlView: View {
                         let inGrid = focus.map { diagram?.ids.contains($0) == true } ?? false
                         action(
                             inGrid ? "Separar del mosaico" : "Volver al mosaico",
-                            "rectangle.on.rectangle", "⌥ ⇧ Espacio", .toggleFloating
+                            "rectangle.on.rectangle", .toggleFloating
                         )
                         .disabled(selected == nil)
                         if let focus, let tabs = diagram?.tabMode(for: focus) {
                             action(tabs ? "Volver a filas" : "Mostrar como pestañas",
-                                   tabs ? "rectangle.split.1x2" : "macwindow.on.rectangle", "⌃ ⌥ T", .toggleTabs)
+                                   tabs ? "rectangle.split.1x2" : "macwindow.on.rectangle", .toggleTabs)
                         }
-                        action("Ancho completo", "arrow.left.and.right", "⌥ ⇧ F", .fullWidth)
+                        action("Ancho completo", "arrow.left.and.right", .fullWidth)
                             .disabled(!inGrid || (diagram?.count ?? 0) < 2)
-                        action("Equilibrar ventanas", "rectangle.split.2x1", "⌥ ⇧ B", .balance)
+                        action("Equilibrar ventanas", "rectangle.split.2x1", .balance)
                             .disabled(!inGrid || (diagram?.ids.count ?? 0) < 2)
                     }
                 }
             }
-            action("Navegador de ventanas", "rectangle.grid.3x2", "⌃ ⌥ Espacio", .navigator)
+            action("Navegador de ventanas", "rectangle.grid.3x2", .navigator)
             Divider()
             HStack {
                 Button {
@@ -196,9 +196,9 @@ struct ControlView: View {
                 } label: {
                     Label("Configuración…", systemImage: "gearshape")
                 }
-                .help("⌃⌥,")
+                .help(keyboard.label(.settings))
                 Spacer()
-                Button("Salir") { perform(.command(.quit)) }.help("⌃⌥Q")
+                Button("Salir") { perform(.command(.quit)) }.help(keyboard.label(.quit))
             }.controlSize(.small)
         }.padding(16).frame(width: trusted && available ? (diagram?.previewWidth ?? 300) + 32 : 332)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
@@ -331,7 +331,7 @@ struct ControlView: View {
 
     @State private var hoveredCommand: Command?
 
-    private func action(_ label: String, _ icon: String, _ shortcut: String, _ command: Command) -> some View {
+    private func action(_ label: String, _ icon: String, _ command: Command) -> some View {
         Button {
             perform(.command(command))
         } label: {
@@ -339,7 +339,7 @@ struct ControlView: View {
                 Image(systemName: icon).frame(width: 18)
                 Text(label)
                 Spacer()
-                Text(shortcut).font(.caption).foregroundStyle(.secondary)
+                Text(keyboard.label(command)).font(.caption).foregroundStyle(.secondary)
             }.padding(.horizontal, 6).frame(height: 27)
                 .background(
                     hoveredCommand == command ? Color.primary.opacity(0.08) : .clear,

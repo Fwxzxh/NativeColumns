@@ -27,13 +27,13 @@ El [historial](../CHANGELOG.md) enumera lo entregado. La prioridad es que el cam
 ## Instalación y mantenimiento
 
 - [x] [Firma estable por Mac](SIGNING.md) y continuidad de Accesibilidad comprobada con dos compilaciones distintas.
-- [ ] Automatizar compilación y pruebas en macOS al configurar un repositorio remoto.
+- [x] Automatizar compilación y pruebas en macOS con GitHub Actions.
 - [ ] Añadir pruebas de integración con ventanas de prueba y capturas reproducibles de las siete secciones.
 - [ ] Definir licencia y revisar atribuciones antes de distribuir una versión pública.
 
 ## Funciones por evaluar
 
 - [ ] Definir el comportamiento al conectar o retirar un segundo monitor.
-- [ ] Permitir personalizar atajos y mostrar conflictos individuales.
-- [ ] Exponer apariencia y movimiento a través de la interfaz de comandos y la skill.
+- [x] Permitir personalizar atajos y mostrar conflictos individuales.
+- [x] Exponer apariencia y movimiento a través de la interfaz de comandos y la skill.
 - [ ] Evaluar la restauración tras reabrir apps sin confundir documentos distintos.
