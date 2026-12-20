@@ -17,7 +17,7 @@ final class Manager: NSObject, ApplicationRuntime {
     private let focusWatch = FocusWatch()
     private let animation = ScrollAnimation()
     private var steps = NavigationSteps()
-    private var cache = NavigationCache<Window>()
+    private let discovery = WindowDiscovery<Window>()
     private let focusScheduler = FocusScheduler()
     private var diagramFrames: [UInt64:[UInt32:CGRect]] = [:]
     private var layouts: [UInt64: Strip] = [:]
@@ -146,7 +146,7 @@ final class Manager: NSObject, ApplicationRuntime {
         NotificationCenter.default.addObserver(self, selector: #selector(spaceChanged(_:)),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
         monitor.permissionChanged = { [weak self] in
-            self?.cache.invalidate()
+            self?.discovery.cache.invalidate()
             self?.animation.cancel()
             EnhancedUI.shared.recover()
             PasskeyCapture.shared.refresh()
@@ -292,7 +292,7 @@ final class Manager: NSObject, ApplicationRuntime {
     var registeredCount: Int { hotkeys.count }
 
     private func syncNavigation() {
-        cache.invalidate()
+        discovery.cache.invalidate()
         lastSpace = nil
         let spaces = SpaceInfo.list()
         monitor.preferences.spaces = spaces
@@ -344,7 +344,7 @@ final class Manager: NSObject, ApplicationRuntime {
         hotkeys.unregister(.toggleFloating)
         monitor.preferences.spaces = SpaceInfo.list()
         layoutWork.cancel()
-        cache.invalidate()
+        discovery.cache.invalidate()
         animation.cancel()
         navigation(false)
         lastSpace = nil
@@ -385,7 +385,7 @@ final class Manager: NSObject, ApplicationRuntime {
                   !movingWindow, spaceSync == nil else { return .stop }
             return animation.isRunning ? .wait : .check
         }, rescan: { [weak self] fading in
-            self?.cache.invalidate()
+            self?.discovery.cache.invalidate()
             self?.run(nil, fading: fading)
         })
     }
@@ -455,7 +455,7 @@ final class Manager: NSObject, ApplicationRuntime {
     }
 
     @objc private func schedule() {
-        cache.invalidate()
+        discovery.cache.invalidate()
         enqueue(after: 65)
     }
 
@@ -483,7 +483,7 @@ final class Manager: NSObject, ApplicationRuntime {
             if monitor.tabs.titleChanged(owner: owner, element: element) { monitor.schedule() }
             if Window.rules.contains(where: { $0.scope == .title }) { schedule() }
         case .created:
-            cache.invalidate()
+            discovery.cache.invalidate()
             enqueue(after: 0)
         case .visibilityChanged:
             schedule()
@@ -504,7 +504,7 @@ final class Manager: NSObject, ApplicationRuntime {
         scan.resetObservation()
         snapshot(desktop.id)
         hotkeys.unregister(.toggleFloating)
-        cache.invalidate()
+        discovery.cache.invalidate()
         focusScheduler.cancelChange()
         animation.cancel()
         navigation(false)
@@ -557,7 +557,7 @@ final class Manager: NSObject, ApplicationRuntime {
             if NSEvent.pressedMouseButtons != 0 { enqueue(after: 24); return }
             if animation.isRunning && Window.focusedID() == (animation.handoff?.source.id ?? lastIDs.first) {
                 // A second window may have opened or closed without moving the focus.
-                if cache.isEmpty { enqueue(after: 80) }
+                if discovery.cache.isEmpty { enqueue(after: 80) }
                 return
             }
         }
@@ -565,23 +565,10 @@ final class Manager: NSObject, ApplicationRuntime {
         let stats = Performance.shared
         stats.measure(.drain, enabled: arrow) { animation.drain() }
         if command == .restore { layoutWork.cancel(); restore(desktop, Window.scan(desktop, restoring: journal)); return }
-        var pending = false
-        let cached = cache.lookup(on: desktop, navigating: arrow) { windows, desktop in
-            stats.measure(.cacheRefresh) { Window.refreshNavigation(windows, on: desktop) }
-        }
-        var floating: [Window] = []
-        var windows: [Window]
-        if let cached {
-            windows = cached
-            stats.hits += 1
-        } else {
-            windows = stats.measure(.scan, enabled: arrow) {
-                Window.scan(desktop, fading: fading, onFloating: { floating.append($0) }, pending: { pending = true })
-            }
-            if arrow { stats.scans += 1 }
-        }
-        // The Space may have changed while waiting for AX responses.
-        guard cached != nil || Desktop.currentID() == desktop.id else { return }
+        guard var inventory = discovery.discover(on: desktop, navigating: arrow, fading: fading, stats: stats) else { return }
+        let floating = inventory.floating
+        let pending = inventory.pending
+        let fromCache = inventory.fromCache
         var released = false
         for w in floating {
             guard let original = journal.original(for: w.record),
@@ -595,13 +582,13 @@ final class Manager: NSObject, ApplicationRuntime {
         if released { _ = save() }
         if command == .toggleFloating {
             guard let focused = floatingTarget?.id ?? Window.focusedID(),
-                  let w = windows.first(where: { $0.id == focused }),
+                  let w = inventory.windows.first(where: { $0.id == focused }),
                   let controller = FloatingController(current: w.record, requested: floatingTarget),
                   let layout = layouts[desktop.id], desktop.isCurrent else { return }
             animation.cancel()
-            cache.invalidate()
+            discovery.cache.invalidate()
             do {
-                let change = try controller.toggle(in: layout, live: windows.map(\.record), journal: journal,
+                let change = try controller.toggle(in: layout, live: inventory.windows.map(\.record), journal: journal,
                                                    save: journalStore.save, place: { w.place($0, on: desktop) })
                 journal = change.journal
                 if let next = change.reattachedLayout { layouts[desktop.id] = next }
@@ -612,8 +599,9 @@ final class Manager: NSObject, ApplicationRuntime {
             run(.tile)
             return
         }
-        windows.removeAll { w in journal.exceptions?.contains { $0.matches(w.record) } == true }
-        if cached == nil {
+        inventory.windows.removeAll { w in journal.exceptions?.contains { $0.matches(w.record) } == true }
+        let windows = inventory.windows
+        if !fromCache {
             let space = desktop.id
             let reference = layouts[space].map {
                 LayoutSnapshot($0, members: journal.entries.filter { $0.space == space })
@@ -701,7 +689,7 @@ final class Manager: NSObject, ApplicationRuntime {
         if command == nil {
             if lastSpace == desktop.id && ids == lastIDs && lastIDs.first == front { return }
         }
-        let widths = cached != nil ? [:] : Dictionary(uniqueKeysWithValues: windows.compactMap { window in
+        let widths = fromCache ? [:] : Dictionary(uniqueKeysWithValues: windows.compactMap { window in
             window.initialWidth.map { (window.id, $0) }
         })
         var recalled = returning ? journal.snapshots?[desktop.id]?.recall(windows.map(\.record), initialWidths: widths) : nil
@@ -714,7 +702,7 @@ final class Manager: NSObject, ApplicationRuntime {
             ? windows.sorted { $0.record.frame.minX < $1.record.frame.minX }.map(\.id) : ids
         var focus = recalled?.current ?? front
         var opening: UInt32?
-        if cached == nil {
+        if !fromCache {
             scan.reinsert(in: &strip, space: desktop.id, live: windows.map(\.record),
                           now: ProcessInfo.processInfo.systemUptime)
             if reflow, eligible, !lastIDs.contains(focus),
@@ -731,7 +719,7 @@ final class Manager: NSObject, ApplicationRuntime {
         lazy var minimums = Dictionary(uniqueKeysWithValues: windows.map { ($0.id, $0.minimum) })
         if let command, command != .tile {
             guard let next = strip.navigate(command, from: front, area: area,
-                                            minimums: cached == nil ? minimums : [:], gap: gaps.spacing) else {
+                                            minimums: fromCache ? [:] : minimums, gap: gaps.spacing) else {
                 if command == .toggleTabs { NSSound.beep() }
                 return
             }
@@ -740,7 +728,7 @@ final class Manager: NSObject, ApplicationRuntime {
         }
         let oldOffset = strip.offset
         let frames: [UInt32: CGRect]
-        if let prior = cache.frames,
+        if let prior = discovery.cache.frames,
            let shifted = strip.translating(prior, focus: focus, in: area, gap: gaps.spacing) {
             frames = shifted
         } else {
@@ -758,15 +746,15 @@ final class Manager: NSObject, ApplicationRuntime {
             navigation(false)
             return
         }
-        cache.store(on: desktop, windows: windows, frames: frames,
-                    complete: !pending && participants.count == windows.count)
+        discovery.cache.store(on: desktop, windows: windows, frames: frames,
+                              complete: !pending && participants.count == windows.count)
         let arrivals = reflow ? Set(ids).subtracting(lastIDs) : []
         layouts[desktop.id] = strip
         diagramFrames[desktop.id] = frames
         snapshotWork.schedule(after: .milliseconds(800)) { [weak self] in self?.flushLayouts() }
         lastSpace = desktop.id
         lastIDs = [focus] + ids.filter { $0 != focus }
-        if cached == nil { observe(windows, floating: floating) }
+        if !fromCache { observe(windows, floating: floating) }
         watchFocus(ids.count > 1 ? selected : nil)
         let travel = oldOffset - strip.offset
         let animate = command != .tile && (reflow || travel != 0 || animation.isRunning)
@@ -792,7 +780,7 @@ final class Manager: NSObject, ApplicationRuntime {
             spaceFocus.remember(selected.record)
         }
         stats.measure(.tabPreparation, enabled: arrow) {
-            monitor.tabs.prepare(strip, windows: participants, refreshTitles: cached == nil)
+            monitor.tabs.prepare(strip, windows: participants, refreshTitles: !fromCache)
         }
         monitor.schedule()
         if let closed {
@@ -960,7 +948,7 @@ extension Manager {
     private func beginMove(_ record: SavedWindow, app: NSRunningApplication, from desktop: Desktop,
                            to info: SpaceInfo) -> Bool {
         animation.cancel()
-        cache.invalidate()
+        discovery.cache.invalidate()
         layoutWork.cancel()
         focusScheduler.cancelChange()
         movingWindow = true
@@ -1047,7 +1035,7 @@ extension Manager {
                 return ActionReply("saved_for_visit")
             }
             animation.cancel()
-            cache.invalidate()
+            discovery.cache.invalidate()
             layouts[info.id] = plan.layout
             run(.tile)
             guard Desktop.currentID() == info.id, let applied = layouts[info.id],
