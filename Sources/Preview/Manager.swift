@@ -366,28 +366,15 @@ final class Manager: NSObject, ApplicationRuntime {
         let generation = spaceGeneration
         focusScheduler.recover(.spaceReturn) { [weak self] in
             guard let self, generation == self.spaceGeneration else { return .stop }
-            guard !self.movingWindow, AXIsProcessTrusted(),
-                  let desktop = Desktop.current(), desktop.id == space,
-                  let layout = self.layouts[space], !self.animation.isRunning,
-                  NSEvent.pressedMouseButtons == 0 else { return .stop }
-            let reading = Window.focusReading()
-            var focused: UInt32?
-            if case let .window(id) = reading {
-                if layout.order.contains(id), desktop.contains(id) { return .stop }
-                focused = id
+            guard !self.movingWindow, let layout = self.layouts[space], !self.animation.isRunning else { return .stop }
+            switch FocusRecovery.onReturn(to: space, layout: layout, history: self.spaceFocus) {
+            case .stop: return .stop
+            case .retry: return .retry
+            case .activate(let selected):
+                guard generation == self.spaceGeneration, Self.noClick(since: began) else { return .stop }
+                self.activateWindow(selected, reason: "spaceReturn")
+                return .stop
             }
-            guard reading != .unavailable, let visible = Window.visibleIDs() else { return .retry }
-            if let focused, visible.contains(focused) { return .retry }
-            let members = Set(layout.order)
-            let windows = Window.scan(desktop).filter { members.contains($0.id) }
-            guard Desktop.currentID() == space else { return .stop }
-            guard let target = self.spaceFocus.recovery(in: space, live: windows.map(\.record),
-                                                       focused: focused, visible: visible),
-                  let selected = windows.first(where: { $0.id == target.id }) else { return .retry }
-            guard Window.focusReading() == reading, desktop.contains(target.id), Desktop.currentID() == space,
-                  generation == self.spaceGeneration, Self.noClick(since: began) else { return .stop }
-            self.activateWindow(selected, reason: "spaceReturn")
-            return .stop
         }
     }
 
@@ -430,38 +417,12 @@ final class Manager: NSObject, ApplicationRuntime {
         focusScheduler.recover(.windowClosed) { [weak self] in
             guard let self, !self.movingWindow, self.spaceSync == nil,
                   self.lastSpace == closed.space,
-                  self.lastIDs.first == target.id || self.lastIDs.first == closed.id,
-                  Desktop.currentID() == closed.space, AXIsProcessTrusted(),
-                  let owner = NSWorkspace.shared.frontmostApplication,
-                  owner.processIdentifier == closed.pid || owner.bundleIdentifier == "com.apple.finder",
-                  NSEvent.pressedMouseButtons == 0,
-                  CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDown)
-                    > ProcessInfo.processInfo.systemUptime - began else { return .stop }
-            let reading = Window.focusReading()
-            if case let .window(id) = reading, id != closed.id { return .stop }
-            guard let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0)
-                    as? [[String: Any]] else { return .stop }
-            let visible = Set(rows.compactMap { $0["kCGWindowNumber"] as? UInt32 })
-            let ownerHasWindow = rows.contains { row in
-                row["kCGWindowOwnerPID"] as? pid_t == owner.processIdentifier
-                    && row["kCGWindowLayer"] as? Int == 0
+                  self.lastIDs.first == target.id || self.lastIDs.first == closed.id else { return .stop }
+            switch FocusRecovery.afterClose(closed, target: target, began: began) {
+            case .stop: return .stop
+            case .retry: return .retry
+            case .activate: break
             }
-            // A closed NSWindow can remain visible during AppKit's fade.
-            // Never infer closure from transparency alone.
-            let fading = rows.first { $0["kCGWindowNumber"] as? UInt32 == closed.id }
-            let relinquished = owner.processIdentifier == closed.pid && reading == .missing
-                && Window.isFading(fading) && !rows.contains {
-                    $0["kCGWindowOwnerPID"] as? pid_t == closed.pid
-                        && $0["kCGWindowLayer"] as? Int == 0
-                        && $0["kCGWindowNumber"] as? UInt32 != closed.id
-                } && Window.hasNoWindows(closed.pid)
-            guard (reading != .unavailable || !ownerHasWindow),
-                  !visible.contains(closed.id) || relinquished, visible.contains(target.id) else {
-                return .retry
-            }
-            guard let desktop = Desktop.current(), desktop.id == closed.space,
-                  desktop.contains(target.id), !target.app.isTerminated, !target.app.isHidden,
-                  Window.focusReading() == reading, NSWorkspace.shared.frontmostApplication == owner else { return .stop }
             self.activateWindow(target, reason: "closeRecovery")
             if Window.focusedID() == target.id {
                 self.spaceFocus.remember(target.record)
