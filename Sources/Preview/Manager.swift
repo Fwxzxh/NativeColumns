@@ -637,33 +637,28 @@ final class Manager: NSObject, ApplicationRuntime {
         if pending && retry < ScanCoordinator.retryLimit && command == .tile && layouts[desktop.id] == nil
             && journal.snapshots?[desktop.id] != nil { return }
         let ids = windows.map(\.id)
-        guard let first = ids.first else { navigation(false); return }
+        guard !ids.isEmpty else { navigation(false); return }
         let focused = stats.measure(.focusRead, enabled: arrow) { Window.focusedID() }
         if let step, focused != step.from { return }
-        let eligible = focused.map { ids.contains($0) } ?? false
-        let reflow = command == nil && lastSpace == desktop.id && layouts[desktop.id] != nil
-            && Set(lastIDs) != Set(ids)
-        let closed = reflow && !eligible
-            ? spaceFocus.closedFocus(in: desktop.id, previous: lastIDs.first, live: windows.map(\.record)) : nil
-        if !eligible && command != .tile && !reflow {
+        let returning = layouts[desktop.id] == nil
+        let previous = !returning && lastSpace == desktop.id ? lastIDs : nil
+        guard let selection = FocusSelection(space: desktop.id, command: command, focused: focused, ids: ids,
+                                             previous: previous, history: spaceFocus, live: windows.map(\.record)) else {
             navigation(false)
             return
         }
-        let actual = focused.flatMap { ids.contains($0) ? $0 : nil }
-            ?? spaceFocus.preferred(in: desktop.id, live: windows.map(\.record))?.id ?? first
-        // During a slide the keyboard navigates from the logical selection, even
-        // though Mail is still the key window until the last frame is written.
-        var front = actual
+        let eligible = selection.managed != nil
+        let reflow = selection.reflow
+        var front = selection.anchor
         if let pending = animation.handoff {
-            if eligible, actual == pending.source.id, pending.source.space == desktop.id,
-               windows.contains(where: { $0.record.matches(pending.destination.record) }),
-               Self.noClick(since: pending.began) {
-                front = pending.destination.id
+            if let logical = selection.handoffTarget(from: pending.source, to: pending.destination.record,
+                                                      isLive: { target in windows.contains { $0.record.matches(target) } },
+                                                      noClick: Self.noClick(since: pending.began)) {
+                front = logical
             } else {
                 animation.handoff = nil
             }
         }
-        let returning = layouts[desktop.id] == nil
         if !returning { navigation(eligible && ids.count > 1) }
         if command == nil {
             if lastSpace == desktop.id && ids == lastIDs && lastIDs.first == front { return }
@@ -749,7 +744,7 @@ final class Manager: NSObject, ApplicationRuntime {
         }
         // Mail can spend hundreds of milliseconds resigning key status. Its
         // synchronous AX position writes must finish before deactivation.
-        if eligible, command != nil, command != .tile, focus != actual, animation.isRunning,
+        if let actual = selection.managed, command != nil, command != .tile, focus != actual, animation.isRunning,
            let source = windows.first(where: { $0.id == actual }),
            source.app.bundleIdentifier?.lowercased() == "com.apple.mail",
            source.record.pid != selected.record.pid {
@@ -762,10 +757,10 @@ final class Manager: NSObject, ApplicationRuntime {
             monitor.tabs.prepare(strip, windows: participants, refreshTitles: !fromCache)
         }
         monitor.schedule()
-        if let closed {
+        if let closed = selection.closed {
             recoverAfterClose(closed, target: selected, began: ProcessInfo.processInfo.systemUptime)
         }
-        guard eligible, desktop.isCurrent else { return }
+        guard let actual = selection.managed, desktop.isCurrent else { return }
         // Restore the stacking order of other tab groups before raising the focused window.
         // AXRaise does not require activating the background application.
         if command == .tile {
