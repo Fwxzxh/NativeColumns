@@ -677,35 +677,50 @@ final class Manager: NSObject, ApplicationRuntime {
             if command == .toggleTabs { NSSound.beep() }
             return
         }
-        let strip = plan.strip
-        let focus = plan.focus
-        let frames = plan.frames
-        let participants = windows.filter { frames[$0.id] != nil }
-        guard let selected = participants.first(where: { $0.id == focus }),
+        guard let commit = LayoutCommit(plan: plan, inventory: inventory, id: { $0.id }),
               desktop.isCurrent else { return }
         if returning { navigation(eligible && ids.count > 1) }
-        // Back up every window before moving it, including the incoming and outgoing edges.
-        let before = journal
-        for w in participants { journal.remember(w.record) }
-        if journal.entries != before.entries && !save() {
-            journal = before
-            navigation(false)
-            return
-        }
-        discovery.cache.store(on: desktop, windows: windows, frames: frames,
-                              complete: !pending && participants.count == windows.count)
         let arrivals = reflow ? Set(ids).subtracting(lastIDs) : []
-        layouts[desktop.id] = strip
-        diagramFrames[desktop.id] = frames
+        do {
+            try commit.apply(journal: journal, record: { $0.record }, save: journalStore.save) { updated in
+                journal = updated
+                publish(commit, on: desktop, ids: ids)
+            } present: {
+                present(commit, on: desktop, ids: ids, selection: selection, arrivals: arrivals,
+                        command: command, eventTime: eventTime)
+            }
+        } catch {
+            NSSound.beep()
+            navigation(false)
+        }
+    }
+
+    private func publish(_ commit: LayoutCommit<Window>, on desktop: Desktop, ids: [UInt32]) {
+        let plan = commit.plan
+        let inventory = commit.inventory
+        discovery.cache.store(on: desktop, windows: inventory.windows, frames: plan.frames, complete: commit.cacheable)
+        layouts[desktop.id] = plan.strip
+        diagramFrames[desktop.id] = plan.frames
         snapshotWork.schedule(after: .milliseconds(800)) { [weak self] in self?.flushLayouts() }
         lastSpace = desktop.id
-        lastIDs = [focus] + ids.filter { $0 != focus }
-        if !fromCache { observe(windows, floating: floating) }
-        watchFocus(ids.count > 1 ? selected : nil)
+        lastIDs = [plan.focus] + ids.filter { $0 != plan.focus }
+        if !inventory.fromCache { observe(inventory.windows, floating: inventory.floating) }
+        watchFocus(ids.count > 1 ? commit.selected : nil)
+    }
+
+    private func present(_ commit: LayoutCommit<Window>, on desktop: Desktop, ids: [UInt32],
+                         selection: FocusSelection, arrivals: Set<UInt32>, command: Command?, eventTime: Double?) {
+        let plan = commit.plan
+        let focus = plan.focus
+        let participants = commit.participants
+        let selected = commit.selected
+        let reflow = selection.reflow
+        let arrow = eventTime != nil
+        let stats = Performance.shared
         let travel = plan.travel
         let animate = command != .tile && (reflow || travel != 0 || animation.isRunning)
         let config = monitor.preferences
-        animation.apply(participants, frames: frames, desktop: desktop, travel: travel, reflow: reflow, arrivals: arrivals,
+        animation.apply(participants, frames: plan.frames, desktop: desktop, travel: travel, reflow: reflow, arrivals: arrivals,
                         opening: plan.opening, style: animate ? config.motionStyle : .instant, speed: config.motionSpeed, mode: config.writeMode,
                         eventTime: eventTime)
         if arrow, animation.isRunning {
@@ -717,16 +732,16 @@ final class Manager: NSObject, ApplicationRuntime {
         // Mail can spend hundreds of milliseconds resigning key status. Its
         // synchronous AX position writes must finish before deactivation.
         if let actual = selection.managed, command != nil, command != .tile, focus != actual, animation.isRunning,
-           let source = windows.first(where: { $0.id == actual }),
+           let source = commit.inventory.windows.first(where: { $0.id == actual }),
            source.app.bundleIdentifier?.lowercased() == "com.apple.mail",
            source.record.pid != selected.record.pid {
             animation.handoff = .init(source: source.record, destination: selected,
                                       began: eventTime ?? ProcessInfo.processInfo.systemUptime)
-        } else if eligible || plan.recalledFocus == selected.id {
+        } else if selection.managed != nil || plan.recalledFocus == selected.id {
             spaceFocus.remember(selected.record)
         }
         stats.measure(.tabPreparation, enabled: arrow) {
-            monitor.tabs.prepare(strip, windows: participants, refreshTitles: !fromCache)
+            monitor.tabs.prepare(plan.strip, windows: participants, refreshTitles: !commit.inventory.fromCache)
         }
         monitor.schedule()
         if let closed = selection.closed {
@@ -736,11 +751,11 @@ final class Manager: NSObject, ApplicationRuntime {
         // Restore the stacking order of other tab groups before raising the focused window.
         // AXRaise does not require activating the background application.
         if command == .tile {
-            for group in strip.tabGroups where !group.ids.contains(focus) {
+            for group in plan.strip.tabGroups where !group.ids.contains(focus) {
                 guard Desktop.currentID() == desktop.id, desktop.contains(group.selected) else { return }
                 guard ids.first(where: group.ids.contains) != group.selected,
                       let top = participants.first(where: { $0.id == group.selected }),
-                      group.ids.allSatisfy({ frames[$0] == frames[group.selected] }) else { continue }
+                      group.ids.allSatisfy({ plan.frames[$0] == plan.frames[group.selected] }) else { continue }
                 applyFocus(top, activate: false, reason: "restoreTabs")
             }
         }
