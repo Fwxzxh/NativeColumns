@@ -1,4 +1,4 @@
-# NativeColumns 0.62
+# NativeColumns 0.63
 
 Gestor experimental para macOS con un monitor y escritorios de Mission Control. El icono de la barra de menús muestra la distribución y el número del escritorio actual. Haz clic para abrir el centro de control o usa ⌃⌥, para abrir Configuración.
 
@@ -21,6 +21,10 @@ mkdir -p "$HOME/Applications"
 ditto .build/NativeColumns.app "$HOME/Applications/NativeColumns.app"
 open "$HOME/Applications/NativeColumns.app"
 ```
+
+## Integración continua
+
+[GitHub Actions](.github/workflows/ci.yml) prueba cada push y pull request. Para reproducir la comprobación en macOS, ejecuta `Scripts/ci.sh`. El [ZIP de prueba](docs/DEVELOPMENT.md#integración-continua) tiene firma ad hoc. Para conservar los permisos de Accesibilidad usa la compilación local de **Primeros pasos**.
 
 ## Ajustes en caliente y atajos
 

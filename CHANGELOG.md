@@ -1,5 +1,10 @@
 # Historial de NativeColumns
 
+## 0.63 · 2026-12-19
+
+- GitHub Actions ejecuta las pruebas de Swift y de la CLI en macOS, compila en Release y comprueba el paquete con firma ad hoc. El ZIP de prueba se conserva siete días.
+- El empaquetado local conserva la firma estable y su ruta habitual.
+
 ## 0.62 · 2026-12-19
 
 - Al cerrar la pestaña seleccionada, se conserva la vecina si macOS aún no indica un foco válido. Se descartan acciones de paneles obsoletos y retornos de foco de cambios de escritorio anteriores.

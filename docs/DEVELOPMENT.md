@@ -24,6 +24,20 @@ En `frames.json`, Journal separa los marcos originales, las instantáneas de esc
 
 Los datos de sesión, binarios, perfiles locales en bruto y registros quedan fuera del control de versiones. Los perfiles de navegación publicados en esta carpeta son resúmenes.
 
+## Integración continua
+
+El [flujo de GitHub Actions](../.github/workflows/ci.yml) ejecuta [Scripts/ci.sh](../Scripts/ci.sh) en macOS 26 para pushes y pull requests. También admite ejecución manual desde la rama predeterminada. Una actualización de la misma referencia cancela su ejecución anterior.
+
+El script ejecuta la suite Swift en serie, compila en Release y comprueba la firma ad hoc, el identificador, la versión, el icono y la CLI empaquetada con preferencias temporales. El resultado local es `.build/ci/NativeColumns-ci.zip`. Cada ejecución satisfactoria guarda el ZIP como artefacto de prueba durante siete días. La ruta `Scripts/package.sh --ci` evita consultar el llavero. Para instalar la app en tu Mac usa `Scripts/package.sh` sin ese argumento.
+
+Las pruebas que necesitan ventanas visibles, el orden real de paneles o un botón de estado temporal quedan fuera de CI. Para incluirlas en una sesión gráfica desbloqueada con una sola pantalla y al menos una ventana normal, ejecuta el siguiente comando.
+
+```sh
+NC_TEST_MENU=1 NC_TEST_VISIBLE_MAP=1 NC_TEST_WINDOW_ORDER=1 swift test --no-parallel
+```
+
+Las comprobaciones de navegación y MCP con el gestor abierto se ejecutan por separado.
+
 ## Verificación de cambios
 
 1. Ejecutar `swift test` y `Scripts/package.sh`. Verificar la firma con `codesign --verify --strict .build/NativeColumns.app`.
