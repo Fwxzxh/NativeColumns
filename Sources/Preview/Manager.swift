@@ -225,6 +225,7 @@ final class Manager: NSObject, ApplicationRuntime {
                 if command == .left || command == .right {
                     manager.run(command, eventTime: timestamp)
                     Performance.shared.record(event: timestamp, received: received)
+                    manager.animation.startFirstFrame(for: timestamp)
                 } else { manager.run(command) }
             }
             return noErr

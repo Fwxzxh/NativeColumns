@@ -41,9 +41,11 @@ Salvo `tabTitleRead`, estas etapas corresponden a los atajos de flecha izquierda
 | --- | --- |
 | `eventToReady` | Evento de teclado → animación preparada con el enlace de pantalla nuevo o reutilizado |
 | `readyToHandlerEnd` | Animación preparada → fin del procesamiento del atajo |
-| `handlerEndToTick` | Fin del procesamiento → entrada al primer callback de pantalla |
-| `tickToWrite` | Primer callback → fin de la primera escritura de posición exitosa |
+| `handlerEndToTick` | Fin del procesamiento → inicio del primer cálculo de movimiento |
+| `tickToWrite` | Inicio del primer cálculo → fin de la primera escritura de posición exitosa |
 | `eventToWrite` | Evento de teclado → fin de esa escritura |
+
+En las referencias, el primer cálculo comienza en el callback de pantalla. El experimento inicia ese cálculo al terminar el atajo, antes del callback. `navigation.immediateStarts` cuenta los arranques anticipados que registraron una escritura. El contador es acumulativo. No representa una medición de la frecuencia de pantalla. Para comparar versiones, usa `eventToWrite`.
 
 En modo asíncrono se usa la hora de finalización del trabajador, no la de recogida del resultado. La escritura no mide la presentación del píxel. La espera del callback también incluye cualquier otra tarea del hilo principal. La métrica excluye movimientos instantáneos, cambios de foco sin desplazamiento y transiciones que no completaron la primera escritura. Usa `eventToWrite` para el total. No sumes las medianas ni los P95.
 

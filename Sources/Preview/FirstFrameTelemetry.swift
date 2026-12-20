@@ -7,6 +7,7 @@ struct FirstFrameTelemetry {
         let event, ready: Double
         let reused: Bool
         var end, tick: Double?
+        var immediate = false
     }
 
     private struct Samples {
@@ -24,6 +25,7 @@ struct FirstFrameTelemetry {
     }
 
     private var pending: Pending?
+    private(set) var immediateWrites = 0
     private var samples = [false: Samples(), true: Samples()]
 
     mutating func reset() { pending = nil }
@@ -37,8 +39,10 @@ struct FirstFrameTelemetry {
         pending?.end = time
     }
 
-    mutating func tick(at time: Double) {
-        if pending?.tick == nil { pending?.tick = time }
+    mutating func tick(at time: Double, immediate: Bool = false) {
+        guard pending?.tick == nil else { return }
+        pending?.tick = time
+        pending?.immediate = immediate
     }
 
     mutating func wrote(at time: Double) {
@@ -46,6 +50,7 @@ struct FirstFrameTelemetry {
         guard let p = pending, let end = p.end, let tick = p.tick,
               p.event.isFinite, time.isFinite, p.event <= p.ready, p.ready <= end,
               end <= tick, tick <= time else { return }
+        if p.immediate { immediateWrites += 1 }
         samples[p.reused]?.preparation.append(p.ready - p.event)
         samples[p.reused]?.remainingHandler.append(end - p.ready)
         samples[p.reused]?.callbackWait.append(tick - end)

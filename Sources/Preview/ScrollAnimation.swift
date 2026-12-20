@@ -13,7 +13,7 @@ final class ScrollAnimation: NSObject {
     }
 
     private var link: CADisplayLink?
-    private var startTime: CFTimeInterval?
+    private var clock = SlideClock()
     private var desktop: Desktop?
     private var slides: [Slide] = []
     private var progress: Double = 0
@@ -83,7 +83,7 @@ final class ScrollAnimation: NSObject {
         link = nil
         EnhancedUI.shared.update()
         slides.removeAll()
-        startTime = nil
+        clock = SlideClock()
         desktop = nil
         progress = 0
         velocity = 0
@@ -106,7 +106,7 @@ final class ScrollAnimation: NSObject {
         let reuse = animate && isRunning && self.desktop?.id == desktop.id
         if reuse {
             slides.removeAll(keepingCapacity: true)
-            startTime = nil
+            clock = SlideClock()
             progress = 0
         } else if isRunning { cancel() }
         budget = FrameBudget()
@@ -174,22 +174,37 @@ final class ScrollAnimation: NSObject {
             link = display
             stateChanged?(true)
             display.add(to: .main, forMode: .common)
+            if let eventTime, self.mode == .async {
+                clock.arm(event: eventTime, framesPerSecond: screen.maximumFramesPerSecond)
+            }
         }
         if let eventTime {
             Performance.shared.firstFrame.ready(event: eventTime, reused: reuse, at: CACurrentMediaTime())
         }
     }
 
+    // Run after focus and menu setup. Submit through the same per-PID workers as a display tick.
+    func startFirstFrame(for event: Double) {
+        guard clock.isArmed, let desktop, link != nil, NSEvent.pressedMouseButtons == 0,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        let now = CACurrentMediaTime()
+        guard let elapsed = clock.start(event: event, now: now, duration: timing.duration) else { return }
+        Performance.shared.firstFrame.tick(at: now, immediate: true)
+        let done = render(elapsed: elapsed, desktop: desktop, immediate: false)
+        guard link != nil else { return }
+        menuProgress?(progress)
+        if done { finish() }
+    }
+
     @objc private func tick(_ display: CADisplayLink) {
         guard display === link else { return }
         guard let desktop else { cancel(); return }
         let now = CACurrentMediaTime()
-        let first = startTime == nil
+        let first = clock.isFirstCallback
         if first { Performance.shared.firstFrame.tick(at: now) }
-        let start = startTime ?? display.timestamp
-        startTime = start
         let immediate = NSEvent.pressedMouseButtons != 0 || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        let elapsed = immediate ? timing.duration : max(now, display.targetTimestamp) - start
+        let sample = clock.sample(timestamp: display.timestamp, target: max(now, display.targetTimestamp))
+        let elapsed = immediate ? timing.duration : sample
         let target = display.targetTimestamp
         let interval = target - display.timestamp
         let stats = Performance.shared

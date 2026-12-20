@@ -85,7 +85,7 @@ final class Performance {
 
     private func save() {
         let data: [String: Any] = [
-            "firstFrameMs": firstFrame.summary,
+            "firstFrameMs": firstFrame.summary, "immediateStarts": firstFrame.immediateWrites,
             "stagesMs": stageSummary,
             "queueMs": dispatch.summary, "handlerMs": handler.summary,
             "firstPositionWriteMs": movement.summary, "finishedMs": completed.summary,
