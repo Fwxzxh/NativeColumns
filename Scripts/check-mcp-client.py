@@ -16,7 +16,7 @@ async def check(session, navigate):
     info = await session.initialize()
     print(info.serverInfo.name, info.serverInfo.version, info.protocolVersion)
     tools = (await session.list_tools()).tools
-    assert {t.name for t in tools} == {"context", "overview", "find", "focus", "navigate", "visit_space", "wait_settled", "ensure_visible",
+    assert {t.name for t in tools} == {"appearance_show", "appearance_set", "shortcuts_show", "shortcut_set", "shortcut_reset", "context", "overview", "find", "focus", "navigate", "visit_space", "wait_settled", "ensure_visible",
                                               "session_begin", "session_end", "session_cancel"}
 
     async def call(name, **args):

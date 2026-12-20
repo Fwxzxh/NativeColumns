@@ -32,8 +32,8 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 <key>CFBundleIconFile</key><string>NativeColumns.icns</string>
 <key>CFBundleName</key><string>NativeColumns</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>90</string>
-<key>CFBundleShortVersionString</key><string>0.59.17</string>
+<key>CFBundleVersion</key><string>93</string>
+<key>CFBundleShortVersionString</key><string>0.62</string>
 <key>LSMinimumSystemVersion</key><string>14.0</string>
 <key>LSUIElement</key><true/>
 <key>LSMultipleInstancesProhibited</key><true/>

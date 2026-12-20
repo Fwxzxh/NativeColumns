@@ -80,6 +80,7 @@ final class Manager: NSObject, NSApplicationDelegate {
     private var retries = 0
     private var scan = SpaceScan()
     private var scanRetry: DispatchWorkItem?
+    private var spaceGeneration = 0
     private var spaceSync: DispatchWorkItem?
     private var spaceFocus = SpaceFocus()
     private var returnWork: DispatchWorkItem?
@@ -94,6 +95,10 @@ final class Manager: NSObject, NSApplicationDelegate {
             catch { stop("No se pudo leer el respaldo de posiciones."); return }
         }
         guard registerKeys() else { stop("No se pudieron reservar los atajos. Comprueba si otra app los usa."); return }
+        keyboard.replace = { [weak self] binding in
+            guard let self else { throw AgentError.usage }
+            try self.replaceShortcut(binding)
+        }
         keyboard.refresh = { [weak self] in self?.refreshKeyboard(force: true) }
         keyboard.send = { [weak self] in self?.sendWindow($0) }
         if #available(macOS 27, *) {
@@ -107,8 +112,9 @@ final class Manager: NSObject, NSApplicationDelegate {
         let center = NSWorkspace.shared.notificationCenter
         center.addObserver(self, selector: #selector(spaceChanged(_:)), name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
         center.addObserver(self, selector: #selector(applicationActivated(_:)), name: NSWorkspace.didActivateApplicationNotification, object: nil)
-        for name in [NSWorkspace.didHideApplicationNotification, NSWorkspace.didUnhideApplicationNotification,
-                     NSWorkspace.didTerminateApplicationNotification] {
+        center.addObserver(self, selector: #selector(processExited(_:)),
+                           name: NSWorkspace.didTerminateApplicationNotification, object: nil)
+        for name in [NSWorkspace.didHideApplicationNotification, NSWorkspace.didUnhideApplicationNotification] {
             center.addObserver(self, selector: #selector(schedule), name: name, object: nil)
         }
         animation.onHandoffCancelled = { [weak self] in self?.schedule() }
@@ -117,7 +123,12 @@ final class Manager: NSObject, NSApplicationDelegate {
         monitor.frames = { [weak self] space in self?.diagramFrames[space] ?? [:] }
         monitor.quickCommand = { [weak self] command in self?.run(command) }
         monitor.jump = { [weak self] item in self?.focusFromMenu(item) }
-        monitor.tabs.choose = monitor.jump
+        monitor.tabs.choose = { [weak self] item in
+            guard let self, self.spaceSync == nil,
+                  self.layouts[item.space]?.tabGroups.contains(where: { $0.ids.contains(item.id) }) == true,
+                  self.journal.exceptions?.contains(where: { $0.matches(item) }) != true else { return }
+            self.focusFromMenu(item)
+        }
         monitor.layout = { [weak self] space in self?.layouts[space] }
         monitor.menuSnapshot = { [weak self] space in self?.journal.snapshots?[space] }
         monitor.preferences.quit = { [weak self] in self?.quit() }
@@ -224,9 +235,31 @@ final class Manager: NSObject, NSApplicationDelegate {
         return true
     }
 
+    // Reserve the new chord before releasing the current one. For contextual
+    // shortcuts outside their active scope, only probe availability.
+    private func replaceShortcut(_ binding: Shortcut) throws {
+        let command = binding.command
+        let hot = EventHotKeyID(signature: Self.signature, id: command.rawValue)
+        var ref: EventHotKeyRef?
+        guard RegisterEventHotKey(UInt32(binding.code), binding.modifiers, hot,
+                                  GetApplicationEventTarget(), 0, &ref) == noErr, let ref else {
+            throw AgentError("shortcut_conflict", "Otra aplicación usa esta combinación.")
+        }
+        if let old = keys[command] {
+            guard UnregisterEventHotKey(old) == noErr else {
+                UnregisterEventHotKey(ref)
+                throw AgentError("shortcut_busy", "No se pudo liberar el atajo anterior.")
+            }
+            keys[command] = ref
+        } else {
+            UnregisterEventHotKey(ref)
+        }
+    }
+
     private func register(_ bindings: [Shortcut]) -> Bool {
         var ok = true
-        for binding in bindings where keys[binding.command] == nil {
+        for base in bindings where keys[base.command] == nil {
+            let binding = keyboard.resolved(base)
             var ref: EventHotKeyRef?
             let hot = EventHotKeyID(signature: Self.signature, id: binding.command.rawValue)
             guard !keyboard.system.reserved.contains(binding.chord),
@@ -315,7 +348,17 @@ final class Manager: NSObject, NSApplicationDelegate {
         }
     }
 
+    @objc private func processExited(_ notification: Notification) {
+        defer { schedule() }
+        guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              let launch = app.launchDate else { return }
+        let before = journal
+        if journal.removeFloating(pid: app.processIdentifier, launched: launch), !save() { journal = before }
+    }
+
     @objc private func spaceChanged(_ notification: Notification) {
+        spaceGeneration &+= 1
+        let generation = spaceGeneration
         monitor.syncMenuSpace()
         firstWindowWork?.cancel()
         returnWork?.cancel()
@@ -338,11 +381,11 @@ final class Manager: NSObject, NSApplicationDelegate {
         navigation(false)
         lastSpace = nil
         let work = DispatchWorkItem { [weak self] in
-            guard let self else { return }
+            guard let self, generation == self.spaceGeneration else { return }
             self.spaceSync = nil
             let destination = Desktop.currentID()
             self.syncNavigation()
-            if entering, let destination {
+            if entering, let destination, generation == self.spaceGeneration, Desktop.currentID() == destination {
                 self.checkReturnFocus(destination, began: began)
             }
         }
@@ -353,9 +396,11 @@ final class Manager: NSObject, NSApplicationDelegate {
     // WindowServer and AX can settle at different times after Mission Control.
     // Retry briefly if the overlay is still visible or the target isn't ready.
     private func checkReturnFocus(_ space: UInt64, began: TimeInterval, attempt: Int = 0) {
+        let generation = spaceGeneration
         let work = DispatchWorkItem { [weak self] in
-            self?.returnWork = nil
-            guard let self, !self.movingWindow, AXIsProcessTrusted(),
+            guard let self, generation == self.spaceGeneration else { return }
+            self.returnWork = nil
+            guard !self.movingWindow, AXIsProcessTrusted(),
                   let desktop = Desktop.current(), desktop.id == space,
                   let layout = self.layouts[space], !self.animation.isRunning,
                   NSEvent.pressedMouseButtons == 0 else { return }
@@ -377,9 +422,7 @@ final class Manager: NSObject, NSApplicationDelegate {
                                                        focused: focused, visible: visible),
                   let selected = windows.first(where: { $0.id == target.id }) else { retry(); return }
             guard Window.focusReading() == reading, desktop.contains(target.id), Desktop.currentID() == space,
-                  NSEvent.pressedMouseButtons == 0,
-                  CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: .leftMouseDown)
-                    > ProcessInfo.processInfo.systemUptime - began else { return }
+                  generation == self.spaceGeneration, Self.noClick(since: began) else { return }
             self.activateWindow(selected, reason: "spaceReturn")
         }
         returnWork = work
@@ -912,6 +955,7 @@ final class Manager: NSObject, NSApplicationDelegate {
         // AXRaise does not require activating the background application.
         if command == .tile {
             for group in strip.tabGroups where !group.ids.contains(focus) {
+                guard Desktop.currentID() == desktop.id, desktop.contains(group.selected) else { return }
                 guard ids.first(where: group.ids.contains) != group.selected,
                       let top = participants.first(where: { $0.id == group.selected }),
                       group.ids.allSatisfy({ frames[$0] == frames[group.selected] }) else { continue }
@@ -1002,8 +1046,8 @@ extension Manager {
         let navigating = Shortcut.navigation.contains { keys[$0.command] != nil }
         let floatingKey = keys[.toggleFloating] != nil || monitor.preferences.managed
         keyboard.system = next
-        for key in Shortcut.all where next.reserved.contains(key.chord) { unregister(key.command) }
-        keyboard.conflicts = Set(Shortcut.all.filter { next.reserved.contains($0.chord) }.map(\.command))
+        for key in keyboard.bindings where next.reserved.contains(key.chord) { unregister(key.command) }
+        keyboard.conflicts = Set(keyboard.bindings.filter { next.reserved.contains($0.chord) }.map(\.command))
         _ = register(Shortcut.global)
         if navigating { navigation(true) }
         if floatingKey { _ = register(Shortcut.floating) }
@@ -1012,7 +1056,7 @@ extension Manager {
 
     func updateSendKeys() {
         let system = keyboard.system
-        let own = Set(Shortcut.all.map(\.chord))
+        let own = Set(keyboard.bindings.map(\.chord))
         var busy = Set<SpaceTarget>()
         for target in SpaceTarget.allCases {
             let chord = target.proposed

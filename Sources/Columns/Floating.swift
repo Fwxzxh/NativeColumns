@@ -1,6 +1,16 @@
 import Foundation
 
 extension Journal {
+    // A hidden or minimized window is still alive. Only discard exceptions
+    // for the exact process instance reported by NSWorkspace.
+    public mutating func removeFloating(pid: Int32, launched: Date) -> Bool {
+        let retired = exceptions?.filter { $0.pid == pid && $0.launch == launched } ?? []
+        guard !retired.isEmpty else { return false }
+        for record in retired { floatingLayouts?[record.id] = nil }
+        exceptions?.removeAll { $0.pid == pid && $0.launch == launched }
+        return true
+    }
+
     /// Keep a separate reference layout. The ordinary Space snapshot contains only active tiles.
     public mutating func detach(_ window: SavedWindow, from layout: Strip, live: [SavedWindow]) {
         let space = window.space

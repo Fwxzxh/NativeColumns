@@ -34,6 +34,6 @@ El [historial](../CHANGELOG.md) enumera lo entregado. La prioridad es que el cam
 ## Funciones por evaluar
 
 - [ ] Definir el comportamiento al conectar o retirar un segundo monitor.
-- [ ] Permitir personalizar atajos y mostrar conflictos individuales.
-- [ ] Exponer apariencia y movimiento a través de la interfaz de comandos y la skill.
+- [x] Permitir personalizar atajos y mostrar conflictos individuales.
+- [x] Exponer apariencia y movimiento a través de la interfaz de comandos y la skill.
 - [ ] Evaluar la restauración tras reabrir apps sin confundir documentos distintos.

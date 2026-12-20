@@ -51,6 +51,9 @@ struct ActionReply: Codable, Sendable {
             let reply: Data? = MainActor.assumeIsolated {
                 guard let handler = ActionPort.handler else { return nil }
                 do {
+                    if message == 8, let preferences = ActionPort.preferences {
+                        return try JSONDecoder().decode(SettingsRequest.self, from: data).execute(preferences)
+                    }
                     if message == 7 {
                         let request = try JSONDecoder().decode(AgentSession.Request.self, from: data)
                         return try JSONEncoder().encode(AgentSession.handle(request))
@@ -99,6 +102,14 @@ struct ActionReply: Codable, Sendable {
                 throw CocoaError(.fileWriteUnknown)
             }
         } catch { NSLog("NativeColumns: no se pudo iniciar el control local.") }
+    }
+
+    static func settings(_ request: SettingsRequest) throws -> Data {
+        let data = try exchange(8, data: JSONEncoder().encode(request))
+        if let failure = try? JSONDecoder().decode(ActionReply.self, from: data), let code = failure.error {
+            throw AgentError(code, failure.message ?? code)
+        }
+        return data
     }
 
     static func session(_ request: AgentSession.Request) throws -> AgentSession {

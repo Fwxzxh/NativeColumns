@@ -32,6 +32,7 @@ struct AgentOptions {
         "session begin", "session run UUID focus|ensure-visible|navigate ...", "session end|cancel UUID",
         "navigator show|hide", "mcp [--read-only]",
         "zorder show (--app NAME|--bundle ID)", "zorder watch (--app NAME|--bundle ID) [--seconds 1..300]",
+        "appearance show|set KEY=VALUE ...", "shortcuts show|set COMMAND CHORD|reset COMMAND",
         "motion show|serial|parallel|adaptive|async",
         "telemetry show|frames|reset", "telemetry sample [--seconds 1..30]",
         "apps list", "layout show [--space current|N]", "windows list [--space current|N] [--app NAME|--bundle ID] [--titles]",
@@ -79,6 +80,12 @@ struct AgentOptions {
         do {
             if args.count == 2, args.first == "--navigator-index", let panel = UInt32(args[1]) {
                 try emit(index(nil, ignoringPanel: panel).reports)
+                exit(0)
+            }
+            if args.first == "appearance" || args.first == "shortcuts" {
+                var data = try ActionPort.settings(SettingsRequest(arguments: args))
+                data.append(10)
+                FileHandle.standardOutput.write(data)
                 exit(0)
             }
             if args.first == "session" { try sessionCommand(args); exit(0) }

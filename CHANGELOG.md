@@ -1,5 +1,18 @@
 # Historial de NativeColumns
 
+## 0.62 · 2026-12-19
+
+- Al cerrar la pestaña seleccionada, se conserva la vecina si macOS aún no indica un foco válido. Se descartan acciones de paneles obsoletos y retornos de foco de cambios de escritorio anteriores.
+- Al terminar un proceso, se limpian sus excepciones flotantes por PID y fecha de inicio.
+
+## 0.61 · 2026-12-19
+
+- Edición de los 32 atajos de la app desde Ajustes, CLI y MCP. Se comprueban conflictos antes de liberar la combinación anterior.
+
+## 0.60 · 2026-12-19
+
+- Ajustes persistentes de apariencia y animación en caliente mediante CLI y MCP, con validación del conjunto y consultas en modo de solo lectura.
+
 ## 0.59.17 · 2026-12-19
 
 - La miniatura empieza con un margen de 140 ms en lugar de 160 ms. Se mantienen las curvas y el giro del número.

@@ -88,6 +88,7 @@ enum MenuAction {
 }
 
 struct ControlView: View {
+    @ObservedObject var keyboard: KeyboardModel
     let number: Int?
     let trusted: Bool
     let available: Bool
@@ -114,7 +115,7 @@ struct ControlView: View {
                         Label(
                             tiled ? "Tiling" : "Flotante",
                             systemImage: tiled ? "rectangle.split.2x1" : "rectangle.on.rectangle")
-                    }.controlSize(.small).help("Alternar modo · ⌥⇧L")
+                    }.controlSize(.small).help("Alternar modo · \(keyboard.label(.toggleLayout))")
                 }
             }
             if !trusted || !available {
@@ -178,21 +179,21 @@ struct ControlView: View {
                         let inGrid = focus.map { diagram?.ids.contains($0) == true } ?? false
                         action(
                             inGrid ? "Separar del mosaico" : "Volver al mosaico",
-                            "rectangle.on.rectangle", "⌥ ⇧ Espacio", .toggleFloating
+                            "rectangle.on.rectangle", .toggleFloating
                         )
                         .disabled(selected == nil)
                         if let focus, let tabs = diagram?.tabMode(for: focus) {
                             action(tabs ? "Volver a filas" : "Mostrar como pestañas",
-                                   tabs ? "rectangle.split.1x2" : "macwindow.on.rectangle", "⌃ ⌥ T", .toggleTabs)
+                                   tabs ? "rectangle.split.1x2" : "macwindow.on.rectangle", .toggleTabs)
                         }
-                        action("Ancho completo", "arrow.left.and.right", "⌥ ⇧ F", .fullWidth)
+                        action("Ancho completo", "arrow.left.and.right", .fullWidth)
                             .disabled(!inGrid || (diagram?.count ?? 0) < 2)
-                        action("Equilibrar ventanas", "rectangle.split.2x1", "⌥ ⇧ B", .balance)
+                        action("Equilibrar ventanas", "rectangle.split.2x1", .balance)
                             .disabled(!inGrid || (diagram?.ids.count ?? 0) < 2)
                     }
                 }
             }
-            action("Navegador de ventanas", "rectangle.grid.3x2", "⌃ ⌥ Espacio", .navigator)
+            action("Navegador de ventanas", "rectangle.grid.3x2", .navigator)
             Divider()
             HStack {
                 Button {
@@ -200,9 +201,9 @@ struct ControlView: View {
                 } label: {
                     Label("Configuración…", systemImage: "gearshape")
                 }
-                .help("⌃⌥,")
+                .help(keyboard.label(.settings))
                 Spacer()
-                Button("Salir") { perform(.command(.quit)) }.help("⌃⌥Q")
+                Button("Salir") { perform(.command(.quit)) }.help(keyboard.label(.quit))
             }.controlSize(.small)
         }.padding(16).frame(width: trusted && available ? (diagram?.previewWidth ?? 300) + 32 : 332)
             .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
@@ -335,7 +336,7 @@ struct ControlView: View {
 
     @State private var hoveredCommand: Command?
 
-    private func action(_ label: String, _ icon: String, _ shortcut: String, _ command: Command) -> some View {
+    private func action(_ label: String, _ icon: String, _ command: Command) -> some View {
         Button {
             perform(.command(command))
         } label: {
@@ -343,7 +344,7 @@ struct ControlView: View {
                 Image(systemName: icon).frame(width: 18)
                 Text(label)
                 Spacer()
-                Text(shortcut).font(.caption).foregroundStyle(.secondary)
+                Text(keyboard.label(command)).font(.caption).foregroundStyle(.secondary)
             }.padding(.horizontal, 6).frame(height: 27)
                 .background(
                     hoveredCommand == command ? Color.primary.opacity(0.08) : .clear,

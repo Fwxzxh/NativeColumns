@@ -153,6 +153,8 @@ final class FocusMonitor: NSObject {
             let same = glyph?.diagram.map { old in next.diagram.map { old.sameLayout(as: $0) } ?? false }
                 ?? (next.diagram == nil)
             let enabled = (arrival != nil || glyphSpace?.id == current?.id) && glyph?.trusted == true && glyph?.available == true && next.trusted && next.available
+            let timing = preferences.menuTiming
+            menuAnimator.motion = MenuMotion(timing: timing, diagramMS: Double(timing.slideMS), landingBraking: timing.braking)
             menuAnimator.update(button, image: next.image(previousWidth: menuAnimator.image?.size.width), title: number,
                                 previous: glyphSpace, current: current, layoutChanged: !same,
                                 style: enabled ? preferences.motionStyle : .instant, speed: preferences.motionSpeed,
@@ -192,7 +194,7 @@ final class FocusMonitor: NSObject {
             return strip.diagram(frames:frames(desk.id), viewport:preferences.config.gaps.box(desk.area))
         }
         let number = SpaceInfo.list().first(where: { $0.current })?.number
-        let view = ControlView(number:number, trusted:trusted, available:desktop != nil,
+        let view = ControlView(keyboard: preferences.keyboard, number:number, trusted:trusted, available:desktop != nil,
                                diagram:map, windows:items, focus:focus,
                                motionWarnings: EnhancedUI.shared.warnings(windows, diagram: map),
                                accent:Color(nsColor:preferences.accent.color)) {

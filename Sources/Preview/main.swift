@@ -112,7 +112,7 @@ if CommandLine.arguments.contains("--manage") || Bundle.main.bundleIdentifier ==
     if CommandLine.arguments.contains("--check-hotkeys") {
         let system = NativeKeys.read()
         print("Mission Control",system.spaces.count,"reservados",system.reserved.count)
-        for shortcut in Shortcut.all where system.reserved.contains(shortcut.chord) { print("Reservado",shortcut.title) }
+        for shortcut in KeyboardModel().bindings where system.reserved.contains(shortcut.chord) { print("Reservado",shortcut.title) }
         for target in SpaceTarget.allCases where system.reserved.contains(target.proposed) { print("Reservado",target.name) }
         guard manager.registerKeys(), manager.checkFloatingKey(), manager.navigation(true), manager.navigation(false), manager.navigation(true) else { print("Atajo ocupado"); exit(2) }
         print("Envío disponibles",manager.checkSendKeys(),"de",SpaceTarget.allCases.count)

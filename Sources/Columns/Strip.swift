@@ -67,10 +67,17 @@ public struct Strip: Codable {
     public mutating func update(windows: [UInt32], focused: UInt32?, initialWidths: [UInt32: Int] = [:]) {
         let anchor = columns.indices.contains(first) ? columns[first].selected : nil
         let incoming = Set(windows)
+        var replacement: UInt32?
         for i in columns.indices {
+            let selected = columns[i].selected
+            let position = columns[i].ids.firstIndex(of: selected) ?? 0
+            let wasTabbed = columns[i].showsTabs
             columns[i].ids.removeAll { !incoming.contains($0) }
-            if !incoming.contains(columns[i].selected), let other = columns[i].ids.first {
-                columns[i].selected = other
+            if !incoming.contains(selected), !columns[i].ids.isEmpty {
+                // Prefer the adjacent tab, retaining the previous one at the end.
+                let index = wasTabbed ? min(position, columns[i].ids.count - 1) : 0
+                columns[i].selected = columns[i].ids[index]
+                if wasTabbed && current == selected { replacement = columns[i].selected }
             }
         }
         columns.removeAll { $0.ids.isEmpty }
@@ -79,7 +86,10 @@ public struct Strip: Codable {
         for id in windows where known.insert(id).inserted { columns.append(Column(id, initialWidth: initialWidths[id])) }
         if let anchor, let index = columns.firstIndex(where: { $0.ids.contains(anchor) }) { first = index }
         first = min(first, max(0, columns.count - 2))
-        if let focused { select(focused) }
+        if let current, !incoming.contains(current) { self.current = nil }
+        if let previous, !incoming.contains(previous) { self.previous = nil }
+        if let focused, incoming.contains(focused) { select(focused) }
+        else if let replacement { select(replacement) }
     }
 
     public mutating func navigate(_ command: Command, from focus: UInt32,

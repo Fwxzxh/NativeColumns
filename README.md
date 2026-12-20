@@ -1,4 +1,4 @@
-# NativeColumns 0.59.17
+# NativeColumns 0.62
 
 Gestor experimental para macOS con un monitor y escritorios de Mission Control. El icono de la barra de menús muestra la distribución y el número del escritorio actual. Haz clic para abrir el centro de control o usa ⌃⌥, para abrir Configuración.
 
@@ -21,6 +21,34 @@ mkdir -p "$HOME/Applications"
 ditto .build/NativeColumns.app "$HOME/Applications/NativeColumns.app"
 open "$HOME/Applications/NativeColumns.app"
 ```
+
+## Ajustes en caliente y atajos
+
+Con el gestor abierto, la CLI y MCP leen y actualizan las mismas preferencias que el panel. Los valores persisten entre reinicios. Los cambios de movimiento afectan a la siguiente animación. Para volver a tu configuración, guarda primero el resultado de `appearance show` y vuelve a aplicar los valores anteriores.
+
+```sh
+ncwm="$HOME/Applications/NativeColumns.app/Contents/MacOS/NativeColumns"
+"$ncwm" appearance show
+"$ncwm" appearance set delayMS=140 slideMS=380 braking=0.34 rollDelayMS=90 rollMS=220
+"$ncwm" shortcuts show
+"$ncwm" shortcuts set navigator ctrl+alt+k
+"$ncwm" shortcuts reset navigator
+```
+
+| Ajuste | Valores |
+|---|---|
+| `delayMS`, `rollDelayMS` | 0–500 ms desde la llegada estimada del escritorio y desde el inicio del deslizamiento, respectivamente |
+| `slideMS`, `rollMS` | 100–650 ms a velocidad normal |
+| `braking` | 0.32–0.95, coordenada horizontal del segundo punto de control de la curva |
+| `style`, `speed` | native, smooth, spring o instant y multiplicador 0.5–1.5 |
+| `mode` | serial, parallel, adaptive o async |
+| `accent` | blue, mint, orange, purple o pink |
+| `thickness`, `manualRadius`, `borderGap` | 1–5, 0–48 y 0–8 puntos |
+| `compactBar`, `showSpaceNumber`, `outline`, `animateOutline`, `automaticRadius`, `continuousCorners` | true o false |
+
+En **Atajos → NativeColumns**, pulsa el lápiz para editar o restablecer cada comando. Usa al menos uno de `ctrl`, `alt`, `cmd`, opcionalmente `shift` y una tecla física ANSI. Se aceptan letras, dígitos, puntuación y `left`, `right`, `up`, `down`, `space`, `tab`, `home`, `end`, `return`, `escape` y `delete`. Los atajos de esta guía son los predeterminados. La app comprueba duplicados, envíos habilitados, reservas del sistema y disponibilidad de registro global. Los atajos internos de otras apps pueden quedar ocultos a macOS. Las teclas propias de Mission Control se siguen configurando en macOS.
+
+MCP acepta valores de texto en `appearance_set` (por ejemplo, `{"delayMS":"140"}`). `shortcut_set` recibe `command` y `binding`. `shortcut_reset` recibe solo `command`. Consulta los nombres con `shortcuts_show`. El servidor de solo lectura incluye `appearance_show` y `shortcuts_show` y excluye las tres operaciones de escritura.
 
 ## Navegador de ventanas y Computer Use
 
@@ -50,7 +78,7 @@ El ejecutable de la aplicación ofrece un servidor por entrada y salida estánda
 }
 ```
 
-El modo de solo lectura ofrece `context`, `overview` (opcionalmente `space`), `find` (`query`, opcionalmente `space`) y `wait_settled` (`timeout` de 1 a 30 segundos). Comparte con el cliente nombres de apps, identificadores, geometría y distribución. Quita `--read-only` solo si el agente puede cambiar el foco y el escritorio. Se añaden `ensure_visible` y `focus` (`id` y opcionalmente `space`), `visit_space` (`space`) y `navigate` (`direction`). Ningún modo ofrece ejecución arbitraria de comandos ni edición de reglas.
+El modo de solo lectura ofrece `appearance_show`, `shortcuts_show`, `context`, `overview` (opcionalmente `space`), `find` (`query`, opcionalmente `space`) y `wait_settled` (`timeout` de 1 a 30 segundos). Comparte con el cliente nombres de apps, identificadores, geometría y distribución. Quita `--read-only` solo si el agente puede cambiar el foco, el escritorio, la apariencia y los atajos. Se añaden `ensure_visible` y `focus` (`id` y opcionalmente `space`), `visit_space` (`space`) y `navigate` (`direction`). Ningún modo ofrece ejecución arbitraria de comandos ni edición de reglas.
 
 ### Medir la búsqueda de ventanas desde 0.57
 

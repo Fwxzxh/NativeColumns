@@ -39,52 +39,94 @@ struct AgentServer {
         let name, description: String
         let fields: Object
         let required: [String]
-        let changesFocus: Bool
+        let mutatingTool: Bool
 
         var schema: Object {
             ["name": name, "description": description,
              "inputSchema": ["type": "object", "properties": fields, "required": required, "additionalProperties": false] as Object,
-             "annotations": ["readOnlyHint": !changesFocus, "destructiveHint": false, "openWorldHint": false]]
+             "annotations": ["readOnlyHint": !mutatingTool, "destructiveHint": false, "openWorldHint": false]]
         }
     }
 
     private var tools: [Tool] {
         let positive: Object = ["type": "integer", "minimum": 1, "maximum": 4294967295]
         let token: Object = ["type":"string", "format":"uuid", "description":"Session ID returned by session_begin. Pass it with every navigation action in this task."]
+        let fields = Object(uniqueKeysWithValues: LiveSettings.fields.map { key in
+            let choices: [String]?
+            switch key {
+            case "accent": choices = LiveSettings.colors.keys.sorted()
+            case "style": choices = LiveSettings.styles.keys.sorted()
+            case "mode": choices = ["serial","parallel","adaptive","async"]
+            default: choices = LiveSettings.flags.contains(key) ? ["true","false"] : nil
+            }
+            var field: Object = ["type":"string"]
+            if let choices { field["enum"] = choices }
+            if let range = LiveSettings.ranges[key] { field["description"] = "Integer \(range.lowerBound)...\(range.upperBound)" }
+            if key == "speed" { field["description"] = "0.5...1.5" }
+            if key == "braking" { field["description"] = "0.32...0.95" }
+            return (key, field)
+        })
+        let command: Object = ["type":"string", "enum": Shortcut.all.map(\.name)]
         return [
+            Tool(name: "appearance_show", description: "Read live appearance, motion and menu timing settings as strings.",
+                 fields: [:], required: [], mutatingTool: false),
+            Tool(name: "appearance_set", description: "Persist one or more appearance and motion values as strings. Validate the entire patch before applying it.",
+                 fields: fields, required: [], mutatingTool: true),
+            Tool(name: "shortcuts_show", description: "List NativeColumns commands, active bindings, defaults and conflicts.",
+                 fields: [:], required: [], mutatingTool: false),
+            Tool(name: "shortcut_set", description: "Persist one keyboard shortcut. Modifiers ctrl, alt, shift, cmd and an ANSI key, e.g. ctrl+alt+k.",
+                 fields: ["command":command, "binding":["type":"string"]], required: ["command","binding"], mutatingTool: true),
+            Tool(name: "shortcut_reset", description: "Restore one NativeColumns shortcut to its default binding.",
+                 fields: ["command":command], required: ["command"], mutatingTool: true),
             Tool(name: "session_begin", description: "Remember the current desktop and focused window/tab for 15 minutes. Pass the returned session to all navigation calls, then session_end or session_cancel.",
-                 fields: [:], required: [], changesFocus: true),
+                 fields: [:], required: [], mutatingTool: true),
             Tool(name: "session_end", description: "Close this session and restore its original focus unless interrupted. Check status and reason. Do not retry a skipped restore.",
-                 fields: ["session":token], required: ["session"], changesFocus: true),
+                 fields: ["session":token], required: ["session"], mutatingTool: true),
             Tool(name: "session_cancel", description: "Close the session without changing focus.",
-                 fields: ["session":token], required: ["session"], changesFocus: true),
+                 fields: ["session":token], required: ["session"], mutatingTool: true),
             Tool(name: "context", description: "Start here for compact window IDs, focus, columns, tabs and visibility. Defaults to current desktop. Supply apps (name or bundle substrings) OR id to search all desktops, optionally restricted by space. Focus first, limit 8 by default. Check truncated. No coordinates.",
                  fields: ["apps": ["type":"array", "items":["type":"string", "minLength":1] as Object,
                                    "minItems":1, "maxItems":16] as Object,
                           "id":positive, "space":positive,
                           "limit":["type":"integer","minimum":1,"maximum":50] as Object],
-                 required: [], changesFocus: false),
+                 required: [], mutatingTool: false),
             Tool(name: "overview", description: "List desktops, columns, tabs, visible regions and window IDs. Optional Mission Control number.",
-                 fields: ["space":positive], required: [], changesFocus: false),
+                 fields: ["space":positive], required: [], mutatingTool: false),
             Tool(name: "find", description: "Find windows by app name or bundle substring. No page titles.",
-                 fields: ["query":["type":"string","minLength":1] as Object,"space":positive], required: ["query"], changesFocus: false),
+                 fields: ["query":["type":"string","minLength":1] as Object,"space":positive], required: ["query"], mutatingTool: false),
             Tool(name: "wait_settled", description: "Wait for stable focus and window geometry. Timeout in seconds (1–30).",
-                 fields: ["timeout":["type":"integer","minimum":1,"maximum":30] as Object], required: [], changesFocus: false),
+                 fields: ["timeout":["type":"integer","minimum":1,"maximum":30] as Object], required: [], mutatingTool: false),
             Tool(name: "ensure_visible", description: "Focus a window by ID, switching desktops or tabs if needed. Verify stable geometry and an exposed point by accessibility hit testing. Partial visibility is possible. Never clicks. Inspect the intended control before interacting.",
-                 fields: ["id":positive,"space":positive,"session":token], required: ["id"], changesFocus: true),
+                 fields: ["id":positive,"space":positive,"session":token], required: ["id"], mutatingTool: true),
             Tool(name: "focus", description: "Focus a window ID from overview or find. May switch desktops. Waits for confirmation.",
-                 fields: ["id":positive,"space":positive,"session":token], required: ["id"], changesFocus: true),
+                 fields: ["id":positive,"space":positive,"session":token], required: ["id"], mutatingTool: true),
             Tool(name: "visit_space", description: "Switch to a numbered Mission Control desktop.",
-                 fields: ["space":positive,"session":token], required: ["space"], changesFocus: true),
+                 fields: ["space":positive,"session":token], required: ["space"], mutatingTool: true),
             Tool(name: "navigate", description: "Navigate columns, rows or tabs relative to the focused window.",
                  fields: ["session":token,"direction":["type":"string","enum":NavigationStep.allCases.map(\.rawValue)] as Object],
-                 required: ["direction"], changesFocus: true)
-        ].filter { !readOnly || !$0.changesFocus }
+                 required: ["direction"], mutatingTool: true)
+        ].filter { !readOnly || !$0.mutatingTool }
     }
 
     func arguments(_ name: String, _ input: Object) -> [String]? {
         guard let tool = tools.first(where: { $0.name == name }),
               Set(input.keys).isSubset(of: tool.fields.keys), tool.required.allSatisfy({ input[$0] != nil }) else { return nil }
+        switch name {
+        case "appearance_show": return ["appearance","show"]
+        case "shortcuts_show": return ["shortcuts","show"]
+        case "appearance_set":
+            guard let patch = input as? [String:String], !patch.isEmpty,
+                  (try? LiveSettings.validate(patch)) != nil else { return nil }
+            return ["appearance","set"] + patch.keys.sorted().map { "\($0)=\(patch[$0]!)" }
+        case "shortcut_set", "shortcut_reset":
+            guard let raw = input["command"] as? String,
+                  let key = Shortcut.all.first(where: { $0.name == raw }) else { return nil }
+            if name == "shortcut_reset" { return ["shortcuts","reset",raw] }
+            guard let binding = input["binding"] as? String, binding.utf8.count <= 64,
+                  (try? Shortcut(command: key.command, binding: binding)) != nil else { return nil }
+            return ["shortcuts","set",raw,binding]
+        default: break
+        }
         var values = [String:String]()
         var apps: [String] = []
         for (key, value) in input {

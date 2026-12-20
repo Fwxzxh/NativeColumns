@@ -23,6 +23,7 @@ enum MenuSlide: Equatable {
 
 
 struct MenuMotion {
+    var timing = MenuTiming()
     var diagramMS = 380.0
     var numberMS = 390.0
     var depth = 0.10
@@ -349,14 +350,15 @@ struct MenuMotion {
                 for digit in digits { clip.addSublayer(digit) }
             }
             let easing = CAMediaTimingFunction(controlPoints: 0.20, 0.34, Float(motion.landingBraking), 1)
-            let rollDelay = 0.09 / min(1.5, max(0.5, speed))
+            let rollDelay = Double(motion.timing.rollDelayMS) / 1000 / min(1.5, max(0.5, speed))
             let rollDistance: CGFloat = direction == .fromRight ? -16 : 16
-            let rollDuration = 0.22 / min(1.5, max(0.5, speed))
+            let marginSeconds = Double(motion.timing.delayMS) / 1000
+            let rollDuration = Double(motion.timing.rollMS) / 1000 / min(1.5, max(0.5, speed))
             let start = {
                 CATransaction.begin()
                 CATransaction.setCompletionBlock(finish)
                 let now = CACurrentMediaTime()
-                let earliest = arrival.map { max(now, $0 + 0.14) } ?? now
+                let earliest = arrival.map { max(now, $0 + marginSeconds) } ?? now
                 for part in diagrams {
                     let glide = CABasicAnimation(keyPath: "position.x")
                     glide.fromValue = part.position.x

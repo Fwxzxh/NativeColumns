@@ -39,10 +39,14 @@ for restricted in (False, True):
             assert hello["result"]["protocolVersion"] == version
             rpc("notifications/initialized", {}, notify=True)
             names = {tool["name"] for tool in rpc("tools/list", {})["result"]["tools"]}
-            expected = {"context", "overview", "find", "wait_settled"}
+            expected = {"context", "overview", "find", "wait_settled", "appearance_show", "shortcuts_show"}
             if not restricted:
-                expected.update(["focus", "visit_space", "navigate", "ensure_visible", "session_begin", "session_end", "session_cancel"])
+                expected.update(["appearance_set", "shortcut_set", "shortcut_reset", "focus", "visit_space", "navigate", "ensure_visible", "session_begin", "session_end", "session_cancel"])
             assert names == expected
+            assert "slideMS" in call("appearance_show")
+            assert len(call("shortcuts_show")["shortcuts"]) == 32
+            if restricted:
+                assert rpc("tools/call", dict(name="appearance_set", arguments={"speed":"1"}))["error"]["code"] == -32602
             invalid = dict(name="focus", arguments={"id": 1 if restricted else False})
             assert rpc("tools/call", invalid)["error"]["code"] == -32602
             if restricted:

@@ -38,7 +38,7 @@ import Testing
     let response = send(list)
     #expect(response?["id"] as? String == "test")
     let result = response?["result"] as? AgentServer.Object
-    #expect((result?["tools"] as? [AgentServer.Object])?.count == 4)
+    #expect((result?["tools"] as? [AgentServer.Object])?.count == 6)
 }
 
 @Test func navigatorUsesRealSpaceNumbersAndIncludesHiddenTabs() throws {

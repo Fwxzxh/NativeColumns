@@ -35,6 +35,8 @@ struct NativeKeys: Equatable {
 }
 
 @MainActor final class KeyboardModel: ObservableObject {
+    @Published private(set) var overrides = UserDefaults.standard.dictionary(forKey: "shortcutOverrides") as? [String:String] ?? [:]
+    var replace: ((Shortcut) throws -> Void)?
     @Published var system = NativeKeys.read()
     @Published var busy = Set<SpaceTarget>()
     @Published var conflicts = Set<Command>()
@@ -53,6 +55,42 @@ struct NativeKeys: Equatable {
     func toggle(_ target: SpaceTarget, _ on: Bool) {
         if on { enabled.insert(target) } else { enabled.remove(target) }
         UserDefaults.standard.set(enabled.map(\.rawValue), forKey: "sendKeys")
+        refresh?()
+    }
+}
+
+extension KeyboardModel {
+    func label(_ command: Command) -> String {
+        bindings.first { $0.command == command }?.chord.labels.joined(separator: " ") ?? ""
+    }
+
+    func resolved(_ base: Shortcut) -> Shortcut {
+        guard let value = overrides[base.name], let key = try? Shortcut(command: base.command, binding: value)
+        else { return base }
+        return key
+    }
+
+    var bindings: [Shortcut] { Shortcut.all.map { resolved($0) } }
+    struct Row: Encodable {
+        let command, title, binding, original: String
+        let conflict: Bool
+    }
+    var report: [Row] {
+        Shortcut.all.map { base in
+            Row(command: base.name, title: base.title, binding: resolved(base).binding,
+                original: base.binding, conflict: conflicts.contains(base.command))
+        }
+    }
+
+    func change(_ name: String, _ value: String?) throws {
+        guard let base = Shortcut.all.first(where: { $0.name == name }) else { throw AgentError.usage }
+        let key = try value.map { try Shortcut(command: base.command, binding: $0) } ?? base
+        guard let replace else { throw AgentError("shortcuts_unavailable", "Abre NativeColumns.") }
+        refresh?()
+        try key.validate(against: bindings, system: system, transfers: enabled)
+        if resolved(base).chord != key.chord || conflicts.contains(key.command) { try replace(key) }
+        overrides[name] = key.chord == base.chord ? nil : key.binding
+        UserDefaults.standard.set(overrides, forKey: "shortcutOverrides")
         refresh?()
     }
 }

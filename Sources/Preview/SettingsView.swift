@@ -36,7 +36,7 @@ struct SettingsView: View {
                     AppDragIcon { model.verifyAccess() }.frame(width: 34, height: 34)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("NativeColumns").font(.headline)
-                        Text("0.59.17").font(.caption).foregroundStyle(.secondary)
+                        Text("0.62").font(.caption).foregroundStyle(.secondary)
                     }
                 }.padding(.bottom, 18)
                 ForEach(SectionName.allCases, id: \.self) { page in
@@ -66,7 +66,7 @@ struct SettingsView: View {
                 } label: {
                     Label("Salir", systemImage: "power")
                 }
-                .buttonStyle(.plain).foregroundStyle(.secondary).padding(.leading, 10).help("⌃ ⌥ Q")
+                .buttonStyle(.plain).foregroundStyle(.secondary).padding(.leading, 10).help(model.keyboard.label(.quit))
             }.padding(.horizontal, 12).padding(.vertical, 20).frame(width: 174)
                 .background(.regularMaterial)
             Divider()
@@ -124,8 +124,8 @@ struct SettingsView: View {
                     !model.available
                         ? "Selecciona un escritorio normal de macOS."
                         : model.managed
-                            ? "Las ventanas se organizan en columnas. ⌥⇧L activa el modo flotante."
-                            : "Mueve las ventanas libremente. ⌥⇧L recupera la distribución."
+                            ? "Las ventanas se organizan en columnas. \(model.keyboard.label(.toggleLayout)) activa el modo flotante."
+                            : "Mueve las ventanas libremente. \(model.keyboard.label(.toggleLayout)) recupera la distribución."
                 )
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
@@ -169,7 +169,7 @@ struct SettingsView: View {
                     HStack {
                         Button(floating ? "Volver a su lugar" : "Separar del mosaico") { model.toggleWindow?() }
                         Spacer()
-                        Text("⌥ ⇧ Espacio").font(.callout).foregroundStyle(.secondary)
+                        Text(model.keyboard.label(.toggleFloating)).font(.callout).foregroundStyle(.secondary)
                     }
                 }
             }
@@ -355,7 +355,7 @@ struct SpaceControls: View {
                 }
             }
 
-            Text("⌥⇧L cambia el escritorio actual.\n⌥⇧Espacio alterna solo la ventana en foco.")
+            Text("\(model.keyboard.label(.toggleLayout)) cambia el escritorio actual.\n\(model.keyboard.label(.toggleFloating)) alterna solo la ventana en foco.")
                 .font(.caption).foregroundStyle(.secondary)
         }
     }
@@ -374,6 +374,43 @@ private struct KeyCaps: View {
             }
         }.fixedSize().accessibilityElement(children: .ignore)
             .accessibilityLabel(chord.labels.joined(separator: " + "))
+    }
+}
+
+private struct ShortcutEditor: View {
+    @ObservedObject var keyboard: KeyboardModel
+    let item: Shortcut
+    @State private var open = false
+    @State private var value = ""
+    @State private var error = ""
+
+    private func save(_ binding: String?) {
+        do {
+            try keyboard.change(item.name, binding)
+            open = false
+        } catch { self.error = (error as? AgentError)?.message ?? "Combinación no válida." }
+    }
+
+    var body: some View {
+        Button {
+            value = keyboard.resolved(item).binding
+            error = ""
+            open = true
+        } label: { Image(systemName: "pencil") }
+        .buttonStyle(.borderless).help("Editar atajo")
+        .popover(isPresented: $open) {
+            VStack(alignment: .leading, spacing: 10) {
+                Text(item.title).font(.headline)
+                TextField("ctrl+alt+k", text: $value).onSubmit { save(value) }
+                Text("Usa ctrl, alt, shift o cmd y una tecla física ANSI. Ejemplo: alt+left").font(.caption)
+                if !error.isEmpty { Text(error).foregroundStyle(.red).font(.caption) }
+                HStack {
+                    Button("Restablecer") { save(nil) }
+                    Spacer()
+                    Button("Guardar") { save(value) }
+                }
+            }.padding().frame(width: 300)
+        }
     }
 }
 
@@ -469,7 +506,8 @@ private struct ShortcutView: View {
                                     Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange).help(
                                         "Combinación ocupada")
                                 }
-                                KeyCaps(chord: item.chord)
+                                KeyCaps(chord: keyboard.resolved(item).chord)
+                                ShortcutEditor(keyboard: keyboard, item: item)
                             }.frame(minHeight: 38)
                             Divider()
                         }

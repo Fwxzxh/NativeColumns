@@ -444,3 +444,41 @@ func landingKeepsDestinationVisibleAndWithinSlot() async throws {
     keys.spaces[.one] = nil
     #expect(keys.menuDestination(code: 18, flags: .maskControl) == nil)
 }
+
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["NC_TEST_MENU"] == "1"))
+func rapidLandingsIgnoreOldConfirmationAndUseLiveTiming() async throws {
+    _ = NSApplication.shared
+    let item = NSStatusBar.system.statusItem(withLength: 106)
+    defer { NSStatusBar.system.removeStatusItem(item) }
+    let button = try #require(item.button)
+    button.wantsLayer = true
+    button.imagePosition = .imageLeading
+    let animator = MenuAnimator()
+    let timing = MenuTiming(delayMS: 110, slideMS: 240, rollDelayMS: 50, rollMS: 170, braking: 0.46)
+    animator.motion = MenuMotion(timing: timing, diagramMS: Double(timing.slideMS), landingBraking: timing.braking)
+    var previous: SpaceInfo?
+    let arrival = CACurrentMediaTime() + 0.04
+    for n in [4, 1, 10, 4] {
+        let target = SpaceInfo(id: UInt64(n), key: "test", number: n, current: true)
+        animator.update(button, image: FloatingMap.image(nil, compact: false, previousWidth: 64),
+                        title: " \(n)", previous: previous, current: target, layoutChanged: true,
+                        style: .native, speed: 1, reduceMotion: false, floating: false, arrival: arrival)
+        previous = target
+    }
+    let card = try #require(button.layer?.sublayers?.last?.sublayers?.first?.sublayers?.first)
+    let column = try #require(card.sublayers?.first?.sublayers?.last)
+    let digit = try #require(card.sublayers?.last?.sublayers?.last)
+    animator.confirmLanding(on: 10)
+    animator.confirmLanding(on: 1)
+    #expect(column.animationKeys() == nil)
+    animator.confirmLanding(on: 4)
+    let slide = try #require(column.animation(forKey: "position.x"))
+    let roll = try #require(digit.animation(forKey: "position.y"))
+    #expect(abs(slide.beginTime - arrival - 0.11) < 0.002)
+    #expect(abs(slide.duration - 0.24) < 0.002)
+    #expect(abs(roll.beginTime - slide.beginTime - 0.05) < 0.002)
+    #expect(roll.duration == 0.17)
+    try await Task.sleep(for: .milliseconds(550))
+    #expect(button.title == " 4")
+    #expect(card.superlayer == nil)
+}
