@@ -596,28 +596,18 @@ final class Manager: NSObject, ApplicationRuntime {
         if command == .toggleFloating {
             guard let focused = floatingTarget?.id ?? Window.focusedID(),
                   let w = windows.first(where: { $0.id == focused }),
-                  floatingTarget.map({ $0.matches(w.record) }) ?? true,
+                  let controller = FloatingController(current: w.record, requested: floatingTarget),
                   let layout = layouts[desktop.id], desktop.isCurrent else { return }
             animation.cancel()
             cache.invalidate()
-            let saved = journal
-            let live = windows.map(\.record)
-            if journal.exceptions?.contains(where: { $0.matches(w.record) }) == true {
-                let next = journal.reattach(w.record, to: layout, live: live)
-                journal.remember(w.record)
-                journal.capture(next, in: desktop.id)
-                guard save() else { journal = saved; return }
-                layouts[desktop.id] = next
-            } else {
-                let original = journal.original(for: w.record)
-                journal.detach(w.record, from: layout, live: live)
-                guard save() else { journal = saved; return }
-                if let original, !w.place(original, on: desktop) {
-                    journal = saved
-                    _ = save()
-                    NSSound.beep()
-                    return
-                }
+            do {
+                let change = try controller.toggle(in: layout, live: windows.map(\.record), journal: journal,
+                                                   save: journalStore.save, place: { w.place($0, on: desktop) })
+                journal = change.journal
+                if let next = change.reattachedLayout { layouts[desktop.id] = next }
+            } catch {
+                NSSound.beep()
+                return
             }
             run(.tile)
             return
