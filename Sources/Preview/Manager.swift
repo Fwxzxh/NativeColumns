@@ -878,7 +878,8 @@ final class Manager: NSObject, ApplicationRuntime {
         if command == nil && ids.first == focus { return }
         guard animation.handoff == nil else { return }
         stats.measure(.focusApply, enabled: arrow) {
-            raise(selected, activate: command != nil && focus != actual, reason: command.map { String(describing: $0) } ?? "reconcile")
+            raise(selected, activate: command != nil && focus != actual, reason: command.map { String(describing: $0) } ?? "reconcile",
+                  arrow: arrow)
         }
     }
 
@@ -905,27 +906,34 @@ final class Manager: NSObject, ApplicationRuntime {
         monitor.schedule()
     }
 
-    private func raise(_ selected: Window, activate: Bool, reason: String) {
+    private func raise(_ selected: Window, activate: Bool, reason: String, arrow: Bool = false) {
         if activate { expectedFocus = (selected.id, ProcessInfo.processInfo.systemUptime + 0.20) }
-        applyFocus(selected, activate: activate, reason: reason)
+        applyFocus(selected, activate: activate, reason: reason, arrow: arrow)
     }
 
-    private func applyFocus(_ selected: Window, activate: Bool, reason: String) {
+    private func applyFocus(_ selected: Window, activate: Bool, reason: String, arrow: Bool = false) {
         let trace = ZOrderTrace.shared
+        let stats = Performance.shared
         if activate {
             if !selected.app.isActive {
                 trace.perform(selected, "activate", reason) { selected.app.activate() }
             }
-            trace.perform(selected, "AXMain", reason) {
-                AXUIElementSetAttributeValue(selected.ax, kAXMainAttribute as CFString, kCFBooleanTrue) == .success
+            stats.measure(.focusMain, enabled: arrow) {
+                trace.perform(selected, "AXMain", reason) {
+                    AXUIElementSetAttributeValue(selected.ax, kAXMainAttribute as CFString, kCFBooleanTrue) == .success
+                }
             }
-            trace.perform(selected, "AXFocusedWindow", reason) {
-                AXUIElementSetAttributeValue(AXUIElementCreateApplication(selected.record.pid),
-                                             kAXFocusedWindowAttribute as CFString, selected.ax) == .success
+            stats.measure(.focusWrite, enabled: arrow) {
+                trace.perform(selected, "AXFocusedWindow", reason) {
+                    AXUIElementSetAttributeValue(AXUIElementCreateApplication(selected.record.pid),
+                                                 kAXFocusedWindowAttribute as CFString, selected.ax) == .success
+                }
             }
         }
-        trace.perform(selected, "AXRaise", reason) {
-            AXUIElementPerformAction(selected.ax, kAXRaiseAction as CFString) == .success
+        stats.measure(.focusRaise, enabled: arrow) {
+            trace.perform(selected, "AXRaise", reason) {
+                AXUIElementPerformAction(selected.ax, kAXRaiseAction as CFString) == .success
+            }
         }
     }
 

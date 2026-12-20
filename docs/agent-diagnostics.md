@@ -27,10 +27,49 @@ ncwm="$HOME/Applications/NativeColumns.app/Contents/MacOS/NativeColumns"
 - `drain`: espera de escrituras pendientes antes de leer la geometría.
 - `cacheRefresh` y `scan`: actualización desde WindowServer y escaneo completo, respectivamente. Una actualización fallida puede producir ambas muestras.
 - `focusRead` y `focusApply`: consulta del foco y aplicación inmediata del foco. La segunda no incluye transferencias diferidas.
+- `focusMain`, `focusWrite` y `focusRaise`: operaciones AX dentro de `focusApply`.
 - `tabPreparation`: preparación de los grupos de pestañas sin consultar títulos.
 - `tabTitleRead`: lectura individual de un título al mostrar una barra visible. Puede ocurrir sin pulsar una flecha. El gestor no guarda el texto del título en el diagnóstico.
 
 Salvo `tabTitleRead`, estas etapas corresponden a los atajos de flecha izquierda y derecha. No todas se ejecutan en cada pulsación. No sumes sus percentiles para estimar la latencia total ni el tiempo hasta que la pantalla muestra el movimiento.
+
+### Primer movimiento
+
+`navigation.firstFrameMs` separa el arranque desde reposo (`idle`) del cambio de destino con el mismo `CADisplayLink` (`retarget`). Cada grupo conserva hasta 256 movimientos. El gestor registra los cinco intervalos juntos después de la primera escritura de posición exitosa.
+
+| Campo | Intervalo en ms |
+| --- | --- |
+| `eventToReady` | Evento de teclado → animación preparada con el enlace de pantalla nuevo o reutilizado |
+| `readyToHandlerEnd` | Animación preparada → fin del procesamiento del atajo |
+| `handlerEndToTick` | Fin del procesamiento → entrada al primer callback de pantalla |
+| `tickToWrite` | Primer callback → fin de la primera escritura de posición exitosa |
+| `eventToWrite` | Evento de teclado → fin de esa escritura |
+
+En modo asíncrono se usa la hora de finalización del trabajador, no la de recogida del resultado. La escritura no mide la presentación del píxel. La espera del callback también incluye cualquier otra tarea del hilo principal. La métrica excluye movimientos instantáneos, cambios de foco sin desplazamiento y transiciones que no completaron la primera escritura. Usa `eventToWrite` para el total. No sumes las medianas ni los P95.
+
+**Protocolo de referencia (0.64, Release, macOS 27.2.1, 2560 × 1440).** Usa un escritorio vacío. Crea seis ventanas AppKit del mismo proceso. Agrupa las dos primeras en pestañas. Usa cinco columnas de media pantalla, separación interna de 16 puntos y márgenes laterales de 12. Selecciona `spring`, `async` y velocidad `1.0`.
+
+1. Inicia el gestor sin muestras previas para cada pasada. La telemetría de navegación es acumulativa. `telemetry reset` no la borra.
+2. Enfoca la segunda columna. Pulsa Opción + derecha una vez. Confirma el foco en la tercera columna y espera dos segundos.
+3. Repite seis veces la secuencia de flechas `→ → ← ← ← ← → →` con Opción. Usa una pausa de 450 ms entre pulsaciones para la pasada normal. Para la ráfaga usa 95 ms. Son retardos configurados en Cua, no intervalos exactos entre eventos.
+4. Espera al menos dos segundos. Comprueba el foco en la tercera columna y el desplazamiento original. Captura el resultado con el binario del gestor instalado. Usa un archivo nuevo por pasada.
+
+```sh
+python3 Scripts/first-frame.py capture "$ncwm" .build/normal.json --arrows 49
+python3 Scripts/first-frame.py report docs/baselines/first-frame-normal.json .build/normal.json
+# Después del reinicio y de la pasada en ráfaga:
+python3 Scripts/first-frame.py capture "$ncwm" .build/burst.json --arrows 49
+python3 Scripts/first-frame.py report docs/baselines/first-frame-burst.json .build/burst.json
+```
+
+El script solo lee diagnósticos y guarda resúmenes. No genera pulsaciones. `capture` comprueba `savedSinceLaunch` y el recuento solicitado. `report` muestra las diferencias en ms (candidato menos referencia). Compara solo pasadas del mismo protocolo. Los archivos de referencia contienen una pasada por ritmo, con 49 confirmaciones de foco en cada una.
+
+| Referencia | Muestras | Mediana `eventToWrite` | P95 |
+| --- | ---: | ---: | ---: |
+| Normal, desde reposo | 36 | 60,61 ms | 73,46 ms |
+| Ráfaga, nuevo destino | 47 | 15,45 ms | 24,76 ms |
+
+La ráfaga también incluye un arranque desde reposo. No lo mezcles con los 47 cambios de destino.
 
 ## Traslado entre escritorios
 

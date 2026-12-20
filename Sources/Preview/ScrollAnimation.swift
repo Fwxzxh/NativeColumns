@@ -169,11 +169,15 @@ final class ScrollAnimation: NSObject {
         slides.sort { $0.path.target.minX < $1.path.target.minX }
         self.desktop = desktop
         EnhancedUI.shared.update(Set(slides.map { $0.window.app }))
-        if reuse { return }
-        let display = screen.displayLink(target: self, selector: #selector(tick(_:)))
-        link = display
-        stateChanged?(true)
-        display.add(to: .main, forMode: .common)
+        if !reuse {
+            let display = screen.displayLink(target: self, selector: #selector(tick(_:)))
+            link = display
+            stateChanged?(true)
+            display.add(to: .main, forMode: .common)
+        }
+        if let eventTime {
+            Performance.shared.firstFrame.ready(event: eventTime, reused: reuse, at: CACurrentMediaTime())
+        }
     }
 
     @objc private func tick(_ display: CADisplayLink) {
@@ -181,6 +185,7 @@ final class ScrollAnimation: NSObject {
         guard let desktop else { cancel(); return }
         let now = CACurrentMediaTime()
         let first = startTime == nil
+        if first { Performance.shared.firstFrame.tick(at: now) }
         let start = startTime ?? display.timestamp
         startTime = start
         let immediate = NSEvent.pressedMouseButtons != 0 || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion

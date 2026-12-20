@@ -1,0 +1,194 @@
+{
+  "cliSHA256": "8695aa4541904278f8cdf0520480c13814d5449961651486bdf81c181b9e8f86",
+  "navigation": {
+    "arrowScans": 6,
+    "cacheHits": 43,
+    "enhancedFailures": 0,
+    "enhancedPauses": 0,
+    "enhancedRestores": 0,
+    "finishedMs": {
+      "count": 1,
+      "firstHalfMedian": 229.48345844633877,
+      "lastHalfMedian": 229.48345844633877,
+      "median": 229.48345844633877,
+      "p95": 229.48345844633877
+    },
+    "firstFrameMs": {
+      "idle": {
+        "eventToReady": {
+          "count": 1,
+          "firstHalfMedian": 15.445166500285268,
+          "lastHalfMedian": 15.445166500285268,
+          "median": 15.445166500285268,
+          "p95": 15.445166500285268
+        },
+        "eventToWrite": {
+          "count": 1,
+          "firstHalfMedian": 56.63237487897277,
+          "lastHalfMedian": 56.63237487897277,
+          "median": 56.63237487897277,
+          "p95": 56.63237487897277
+        },
+        "handlerEndToTick": {
+          "count": 1,
+          "firstHalfMedian": 34.00900028645992,
+          "lastHalfMedian": 34.00900028645992,
+          "median": 34.00900028645992,
+          "p95": 34.00900028645992
+        },
+        "readyToHandlerEnd": {
+          "count": 1,
+          "firstHalfMedian": 5.689291516318917,
+          "lastHalfMedian": 5.689291516318917,
+          "median": 5.689291516318917,
+          "p95": 5.689291516318917
+        },
+        "tickToWrite": {
+          "count": 1,
+          "firstHalfMedian": 1.4889165759086609,
+          "lastHalfMedian": 1.4889165759086609,
+          "median": 1.4889165759086609,
+          "p95": 1.4889165759086609
+        }
+      },
+      "retarget": {
+        "eventToReady": {
+          "count": 47,
+          "firstHalfMedian": 4.6667917631566525,
+          "lastHalfMedian": 4.603917011991143,
+          "median": 4.634583601728082,
+          "p95": 9.50962514616549
+        },
+        "eventToWrite": {
+          "count": 47,
+          "firstHalfMedian": 15.575000317767262,
+          "lastHalfMedian": 15.425250167027116,
+          "median": 15.453750267624855,
+          "p95": 24.764583446085453
+        },
+        "handlerEndToTick": {
+          "count": 47,
+          "firstHalfMedian": 1.0302918963134289,
+          "lastHalfMedian": 1.0511667933315039,
+          "median": 1.0302918963134289,
+          "p95": 12.322666822001338
+        },
+        "readyToHandlerEnd": {
+          "count": 47,
+          "firstHalfMedian": 8.598624728620052,
+          "lastHalfMedian": 8.678499842062593,
+          "median": 8.608791511505842,
+          "p95": 10.375416604802012
+        },
+        "tickToWrite": {
+          "count": 47,
+          "firstHalfMedian": 0.7995415944606066,
+          "lastHalfMedian": 0.772333238273859,
+          "median": 0.7829584646970034,
+          "p95": 6.621708394959569
+        }
+      }
+    },
+    "firstPositionWriteMs": {
+      "count": 48,
+      "firstHalfMedian": 15.575000317767262,
+      "lastHalfMedian": 15.394791960716248,
+      "median": 15.453750267624855,
+      "p95": 25.328416842967272
+    },
+    "focusConfirmations": 49,
+    "handlerMs": {
+      "count": 49,
+      "firstHalfMedian": 11.00570848211646,
+      "lastHalfMedian": 10.38941671140492,
+      "median": 10.62083337455988,
+      "p95": 15.429791528731585
+    },
+    "queueMs": {
+      "count": 49,
+      "firstHalfMedian": 2.7171249967068434,
+      "lastHalfMedian": 2.769250189885497,
+      "median": 2.769250189885497,
+      "p95": 3.3282083459198475
+    },
+    "retargets": 47,
+    "skippedFrames": 1,
+    "stagesMs": {
+      "cacheRefresh": {
+        "count": 43,
+        "firstHalfMedian": 1.063458388671279,
+        "lastHalfMedian": 1.0006250813603401,
+        "median": 1.032416708767414,
+        "p95": 2.7903334703296423
+      },
+      "drain": {
+        "count": 49,
+        "firstHalfMedian": 0.009333249181509018,
+        "lastHalfMedian": 0.00866665504872799,
+        "median": 0.009083421900868416,
+        "p95": 0.2229164820164442
+      },
+      "focusApply": {
+        "count": 49,
+        "firstHalfMedian": 8.118291618302464,
+        "lastHalfMedian": 8.266833378002048,
+        "median": 8.230583276599646,
+        "p95": 10.056874947622418
+      },
+      "focusMain": {
+        "count": 49,
+        "firstHalfMedian": 2.7084166649729013,
+        "lastHalfMedian": 2.8374583926051855,
+        "median": 2.8374583926051855,
+        "p95": 4.379833349958062
+      },
+      "focusRaise": {
+        "count": 49,
+        "firstHalfMedian": 0.23125018924474716,
+        "lastHalfMedian": 0.38974988274276257,
+        "median": 0.2978749107569456,
+        "p95": 5.949874874204397
+      },
+      "focusRead": {
+        "count": 49,
+        "firstHalfMedian": 0.2392916940152645,
+        "lastHalfMedian": 0.2932082861661911,
+        "median": 0.28324988670647144,
+        "p95": 0.383750069886446
+      },
+      "focusWrite": {
+        "count": 49,
+        "firstHalfMedian": 0.17720810137689114,
+        "lastHalfMedian": 4.853833233937621,
+        "median": 4.70099993981421,
+        "p95": 5.72737492620945
+      },
+      "scan": {
+        "count": 6,
+        "firstHalfMedian": 8.653416531160474,
+        "lastHalfMedian": 6.158583331853151,
+        "median": 7.156833540648222,
+        "p95": 8.891500066965818
+      },
+      "tabPreparation": {
+        "count": 49,
+        "firstHalfMedian": 0.004791654646396637,
+        "lastHalfMedian": 0.004624947905540466,
+        "median": 0.004708301275968552,
+        "p95": 0.011124880984425545
+      },
+      "tabTitleRead": {
+        "count": 0
+      }
+    }
+  },
+  "ok": true,
+  "savedAt": "2026-12-20T01:31:13Z",
+  "savedSinceLaunch": true,
+  "schema": 1,
+  "settings": {
+    "mode": "async",
+    "speed": "1.0",
+    "style": "spring"
+  }
+}

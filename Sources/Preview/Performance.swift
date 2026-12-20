@@ -6,6 +6,7 @@ import Columns
 final class Performance {
     static let shared = Performance()
     enum Stage: String, CaseIterable {
+        case focusMain, focusWrite, focusRaise
         case drain, cacheRefresh, scan, focusRead, focusApply, tabPreparation, tabTitleRead
     }
 
@@ -25,6 +26,7 @@ final class Performance {
         Dictionary(uniqueKeysWithValues: Stage.allCases.map { ($0.rawValue, stages[$0]?.summary ?? ["count": 0]) })
     }
 
+    var firstFrame = FirstFrameTelemetry()
     var motion = MotionTelemetry()
     private var dispatch = LatencyStats()
     private var handler = LatencyStats()
@@ -44,7 +46,9 @@ final class Performance {
 
     func record(event: Double, received: Double) {
         dispatch.append(received - event)
-        handler.append(ProcessInfo.processInfo.systemUptime - received)
+        let end = ProcessInfo.processInfo.systemUptime
+        handler.append(end - received)
+        firstFrame.handlerEnded(event: event, at: end)
         flush?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.save() }
         flush = work
@@ -53,6 +57,7 @@ final class Performance {
 
     func begin(_ event: Double?) {
         if start != nil { interrupted += 1 }
+        firstFrame.reset()
         start = event
         awaitingMove = event != nil
     }
@@ -60,23 +65,27 @@ final class Performance {
     func moved(at time: Double = ProcessInfo.processInfo.systemUptime) {
         if awaitingMove, let start {
             movement.append(time - start)
+            firstFrame.wrote(at: time)
             awaitingMove = false
         }
     }
 
     func abort() {
         if start != nil { interrupted += 1 }
+        firstFrame.reset()
         start = nil
         awaitingMove = false
     }
 
     func finish() {
         if let start { completed.append(ProcessInfo.processInfo.systemUptime - start) }
+        firstFrame.reset()
         start = nil
     }
 
     private func save() {
         let data: [String: Any] = [
+            "firstFrameMs": firstFrame.summary,
             "stagesMs": stageSummary,
             "queueMs": dispatch.summary, "handlerMs": handler.summary,
             "firstPositionWriteMs": movement.summary, "finishedMs": completed.summary,
