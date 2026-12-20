@@ -14,7 +14,7 @@ final class Manager: NSObject, ApplicationRuntime {
     private let transfer = WindowTransfer()
     private var movingWindow = false
     private var watchingKeys: Timer?
-    private var focusWatch: Timer?
+    private let focusWatch = FocusWatch()
     private let animation = ScrollAnimation()
     private var steps = NavigationSteps()
     private var cache = NavigationCache<Window>()
@@ -37,6 +37,7 @@ final class Manager: NSObject, ApplicationRuntime {
     }
 
     func shutdown() {
+        focusWatch.stop()
         animation.cancel()
         flushLayouts()
     }
@@ -378,37 +379,15 @@ final class Manager: NSObject, ApplicationRuntime {
         }
     }
 
-    // Some apps retain a closed NSWindow and send no AX destruction notification.
-    // Check only the focused window, and rescan only if it disappears.
     private func watchFocus(_ window: Window?) {
-        focusWatch?.invalidate()
-        focusWatch = nil
-        guard let window else { return }
-        let record = window.record
-        let timer = Timer(timeInterval: 0.1, repeats: true) { [weak self] _ in
-            MainActor.assumeIsolated {
-                guard let self, self.lastSpace == record.space, self.lastIDs.first == record.id,
-                      !self.movingWindow, self.spaceSync == nil else { self?.focusWatch?.invalidate(); return }
-                guard !self.animation.isRunning,
-                      let owner = NSWorkspace.shared.frontmostApplication,
-                      owner.processIdentifier == record.pid || owner.bundleIdentifier == "com.apple.finder",
-                      let rows = CGWindowListCopyWindowInfo(.optionIncludingWindow, record.id)
-                        as? [[String: Any]] else { return }
-                let visible = rows.first?["kCGWindowIsOnscreen"] as? Bool == true
-                if visible {
-                    guard owner.processIdentifier == record.pid, Window.isFading(rows.first),
-                          Window.focusReading() == .missing,
-                          Window.hasNoWindows(record.pid) else { return }
-                }
-                guard Desktop.currentID() == record.space else { return }
-                if !visible { self.focusWatch?.invalidate() }
-                self.cache.invalidate()
-                self.run(nil, fading: visible ? record.id : nil)
-            }
-        }
-        timer.tolerance = 0.015
-        focusWatch = timer
-        RunLoop.main.add(timer, forMode: .common)
+        focusWatch.watch(window?.record, state: { [weak self] record in
+            guard let self, lastSpace == record.space, lastIDs.first == record.id,
+                  !movingWindow, spaceSync == nil else { return .stop }
+            return animation.isRunning ? .wait : .check
+        }, rescan: { [weak self] fading in
+            self?.cache.invalidate()
+            self?.run(nil, fading: fading)
+        })
     }
 
     // After closing its last window an app can stay active with no key window.
