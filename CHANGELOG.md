@@ -1,5 +1,10 @@
 # Historial de NativeColumns
 
+## 0.64 · 2026-12-19
+
+- La miniatura de la barra de menús anima el foco y la pestaña seleccionada. Los cambios rápidos continúan desde la posición visible.
+- El indicador inferior sigue el desplazamiento de las ventanas. Se pueden ajustar los tiempos y la curva en caliente con `focusMS`, `viewportMS` y `focusCurve`.
+
 ## 0.63 · 2026-12-19
 
 - GitHub Actions ejecuta las pruebas de Swift y de la CLI en macOS, compila en Release y comprueba el paquete con firma ad hoc. El ZIP de prueba se conserva siete días.

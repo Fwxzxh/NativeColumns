@@ -1,4 +1,4 @@
-# NativeColumns 0.63
+# NativeColumns 0.64
 
 Gestor experimental para macOS con un monitor y escritorios de Mission Control. El icono de la barra de menús muestra la distribución y el número del escritorio actual. Haz clic para abrir el centro de control o usa ⌃⌥, para abrir Configuración.
 
@@ -34,6 +34,7 @@ Con el gestor abierto, la CLI y MCP leen y actualizan las mismas preferencias qu
 ncwm="$HOME/Applications/NativeColumns.app/Contents/MacOS/NativeColumns"
 "$ncwm" appearance show
 "$ncwm" appearance set delayMS=140 slideMS=380 braking=0.34 rollDelayMS=90 rollMS=220
+"$ncwm" appearance set focusMS=180 viewportMS=0 focusCurve=follow
 "$ncwm" shortcuts show
 "$ncwm" shortcuts set navigator ctrl+alt+k
 "$ncwm" shortcuts reset navigator
@@ -43,6 +44,9 @@ ncwm="$HOME/Applications/NativeColumns.app/Contents/MacOS/NativeColumns"
 |---|---|
 | `delayMS`, `rollDelayMS` | 0–500 ms desde la llegada estimada del escritorio y desde el inicio del deslizamiento, respectivamente |
 | `slideMS`, `rollMS` | 100–650 ms a velocidad normal |
+| `focusMS` | 0–650 ms para el foco y las pestañas. Por defecto 180 ms. Con 0 el cambio es inmediato |
+| `viewportMS` | Con 0 (predeterminado), la barra inferior sigue el desplazamiento real o usa `focusMS` si no hay desplazamiento. De 1 a 650 ms fija una duración independiente |
+| `focusCurve` | `follow` usa el estilo global. También admite `native`, `smooth` y `spring` |
 | `braking` | 0.32–0.95, coordenada horizontal del segundo punto de control de la curva |
 | `style`, `speed` | native, smooth, spring o instant y multiplicador 0.5–1.5 |
 | `mode` | serial, parallel, adaptive o async |
@@ -142,7 +146,7 @@ Si recibes `window_not_visible` o `point_unconfirmed`, comprueba si hay un panel
 
 En tiling, la distribución **Adaptable** usa entre 24 y 64 pt según las proporciones de las columnas y el área útil de la pantalla. Muestra hasta ocho columnas y tres filas por columna alrededor del foco. La celda rellena identifica la ventana enfocada. Cuando parte de la distribución queda fuera de pantalla, la línea inferior marca el tramo visible. El panel mide entre 332 y 400 pt. Su miniatura usa la misma referencia y permite desplazarse por toda la distribución.
 
-La miniatura anterior sale mientras la nueva entra por la derecha al avanzar o por la izquierda al retroceder. La miniatura arranca rápido y frena gradualmente durante un recorrido de 380 ms con el estilo nativo a velocidad normal. El número gira en su propio espacio hacia arriba al avanzar y hacia abajo al retroceder. El salto es directo, sin mostrar escritorios intermedios. El indicador hace un fundido al cambiar de modo o reorganizar columnas. Cambiar solo el foco actualiza la marca al instante. Las transiciones respetan la velocidad configurada. Se desactivan con Instantáneo o Reducir movimiento de macOS.
+La miniatura anterior sale mientras la nueva entra por la derecha al avanzar o por la izquierda al retroceder. La miniatura arranca rápido y frena gradualmente durante un recorrido de 380 ms con el estilo nativo a velocidad normal. El número gira en su propio espacio hacia arriba al avanzar y hacia abajo al retroceder. El salto es directo, sin mostrar escritorios intermedios. El indicador hace un fundido al cambiar de modo o reorganizar columnas. Al cambiar de ventana, el relleno se desplaza y adopta el tamaño de la nueva celda. Al cambiar de pestaña se mueve la marca superior. Si vuelves a cambiar de foco durante la transición, el movimiento continúa desde la posición visible. La barra inferior sigue el desplazamiento de las ventanas. Las transiciones respetan la velocidad configurada. Se desactivan con Instantáneo o Reducir movimiento de macOS.
 
 La barra reserva un ancho fijo para cada combinación de tamaño y número visible. Si macOS permite observar el teclado, la barra reconoce atajos numerados únicos de Mission Control por código y modificadores, sin leer texto ni guardar pulsaciones. Prepara el destino fuera del área visible de la miniatura y espera la notificación de cambio de escritorio para iniciar el frenado, con un margen de 140 ms desde la llegada prevista para la actualización de la barra y una espera máxima si falta la señal. Comprueba el escritorio real para corregir predicciones fallidas. Con gestos o sin acceso al teclado, actualiza el indicador al confirmar el escritorio sin añadir otro movimiento.
 

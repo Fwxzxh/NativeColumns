@@ -119,6 +119,7 @@ final class Manager: NSObject, NSApplicationDelegate {
         }
         animation.onHandoffCancelled = { [weak self] in self?.schedule() }
         animation.onHandoff = { [weak self] in self?.completeHandoff($0) }
+        animation.menuProgress = { [weak self] in self?.monitor.menuFocus.scrollProgress($0) }
         animation.stateChanged = { [weak self] moving in self?.monitor.setScrolling(moving) }
         monitor.frames = { [weak self] space in self?.diagramFrames[space] ?? [:] }
         monitor.quickCommand = { [weak self] command in self?.run(command) }
@@ -934,6 +935,7 @@ final class Manager: NSObject, NSApplicationDelegate {
         animation.apply(participants, frames: frames, desktop: desktop, travel: travel, reflow: reflow, arrivals: arrivals,
                         opening: opening, style: animate ? config.motionStyle : .instant, speed: config.motionSpeed, mode: config.writeMode,
                         eventTime: eventTime)
+        if animation.isRunning, !reflow { monitor.scrollMenu(desktop, focus: focus) }
         // Mail can spend hundreds of milliseconds resigning key status. Its
         // synchronous AX position writes must finish before deactivation.
         if eligible, command != nil, command != .tile, focus != actual, animation.isRunning,

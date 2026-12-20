@@ -11,7 +11,7 @@ struct MenuGlyph: Equatable {
 
     var floating: Bool { trusted && available && diagram == nil }
 
-    func image(previousWidth: CGFloat? = nil) -> NSImage? {
+    func image(previousWidth: CGFloat? = nil, pose: MenuPose? = nil) -> NSImage? {
         if floating { return FloatingMap.image(floatingMap, compact: compact, previousWidth: previousWidth) }
         let icon: NSImage?
         if !trusted || !available || (diagram?.count ?? 0) == 0 {
@@ -25,45 +25,40 @@ struct MenuGlyph: Equatable {
             let size = CGSize(width: width, height: compact ? 16 : 18)
             let cells = diagram!.cells(size: CGSize(width: width, height: 16), compact: true, focus: focus)
             let viewport = compact ? nil : diagram!.viewport(in: cells)
+            let state = pose ?? MenuPose(cells: cells, focus: focus, compact: compact, viewport: viewport)
             icon = NSImage(size: size, flipped: true) { _ in
+                func outline(_ box: CGRect) -> NSBezierPath {
+                    let r = min(1.7, box.width / 3, box.height / 3)
+                    return NSBezierPath(roundedRect: box, xRadius: r, yRadius: r)
+                }
                 NSColor.black.set()
                 for cell in cells {
-                    var box = cell.rect.insetBy(dx: compact ? 0.85 : 1.1, dy: 0.85)
-                        .offsetBy(dx: 0, dy: !compact && viewport == nil ? 1 : 0)
-                    if let index = cell.tabs.firstIndex(of: cell.id) {
-                        // Use a sliding thumb when individual tabs would be narrower than a pixel.
-                        let step = box.width / CGFloat(cell.tabs.count)
-                        let thumb = min(box.width / 2, max(1.6, step - 0.7))
-                        let x = (box.width - thumb) * CGFloat(index) / CGFloat(cell.tabs.count - 1)
+                    let box = MenuPose.box(cell, compact: compact, marker: state.marker != nil)
+                    if let first = cell.tabs.first, let thumb = state.thumbs[first] {
                         NSColor.black.withAlphaComponent(0.36).setFill()
-                        let track = CGRect(x: box.minX, y: box.minY, width: box.width, height: 2.5)
-                        if step >= 2.5 {
-                            for i in cell.tabs.indices where i != index {
-                                let segment = CGRect(x: box.minX + (box.width - thumb) * CGFloat(i)
-                                    / CGFloat(cell.tabs.count - 1), y: box.minY, width: thumb, height: 2.5)
-                                NSBezierPath(roundedRect: segment, xRadius: 0.7, yRadius: 0.7).fill()
+                        if box.width / CGFloat(cell.tabs.count) >= 2.5 {
+                            for i in cell.tabs.indices {
+                                let segment = MenuPose.thumb(box, i, cell.tabs.count)
+                                if segment != thumb {
+                                    NSBezierPath(roundedRect: segment, xRadius: 0.7, yRadius: 0.7).fill()
+                                }
                             }
                         } else {
+                            let track = CGRect(x: box.minX, y: box.minY, width: box.width, height: 2.5)
                             NSBezierPath(roundedRect: track, xRadius: 1, yRadius: 1).fill()
                         }
                         NSColor.black.setFill()
-                        let selected = CGRect(x: box.minX + x, y: box.minY, width: thumb, height: 2.5)
-                        NSBezierPath(roundedRect: selected, xRadius: 0.7, yRadius: 0.7).fill()
-                        box = box.divided(atDistance: 4.5, from: .minYEdge).remainder
+                        NSBezierPath(roundedRect: thumb, xRadius: 0.7, yRadius: 0.7).fill()
                     }
-                    let r = min(1.7, box.width / 3, box.height / 3)
-                    let path = NSBezierPath(roundedRect: box, xRadius: r, yRadius: r)
-                    if cell.id == focus {
-                        path.fill()
-                    } else {
+                    let body = MenuPose.body(cell, box)
+                    if body != state.focus {
+                        let path = outline(body)
                         path.lineWidth = 1.1
                         path.stroke()
                     }
                 }
-                if let viewport {
-                    let marker = CGRect(
-                        x: viewport.lowerBound, y: 16.5, width: viewport.upperBound - viewport.lowerBound,
-                        height: 1.5)
+                if let focus = state.focus { outline(focus).fill() }
+                if let marker = state.marker {
                     NSBezierPath(roundedRect: marker, xRadius: 0.75, yRadius: 0.75).fill()
                 }
                 return true
