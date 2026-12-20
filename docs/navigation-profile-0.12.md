@@ -13,4 +13,4 @@ Se reutilizó la caché 51 veces y se hicieron 12 inspecciones completas. Se rec
 
 La cola de entrada se mantuvo corta, aunque aumentó la mediana de tiempo hasta la primera escritura en la segunda mitad. Las métricas agrupan recorridos y destinos diferentes. La versión 0.11 no recogía estos mismos tiempos, por lo que su [perfil anterior](navigation-profile-0.11.md) no permite calcular un porcentaje de mejora de latencia.
 
-Para repetir la medición usa el mismo escritorio, las mismas aplicaciones y el mismo estilo. Inicia una sesión nueva del gestor para reiniciar los contadores. Tras la última flecha espera dos segundos y consulta el resumen indicado en el [README](../README.md#rendimiento-de-navegación).
+Para repetir la medición usa el mismo escritorio, las mismas aplicaciones y el mismo estilo. Inicia una sesión nueva del gestor para reiniciar los contadores. Tras la última flecha espera dos segundos y consulta el resumen indicado en la [guía de movimiento](movimiento.md#rendimiento-de-navegación).

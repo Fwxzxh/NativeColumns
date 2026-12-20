@@ -24,6 +24,11 @@ En `frames.json`, Journal separa los marcos originales, las instantáneas de esc
 
 Los datos de sesión, binarios, perfiles locales en bruto y registros quedan fuera del control de versiones. Los perfiles de navegación publicados en esta carpeta son resúmenes.
 
+## Vista previa sin mover ventanas
+
+- `swift run native-columns` muestra en terminal las columnas calculadas, sin mover nada.
+- `swift run native-columns --watch` actualiza la vista previa al cambiar de Space. Ctrl+C finaliza la observación.
+
 ## Integración continua
 
 El [flujo de GitHub Actions](../.github/workflows/ci.yml) ejecuta [Scripts/ci.sh](../Scripts/ci.sh) en macOS 26 para pushes y pull requests. También admite ejecución manual desde la rama predeterminada. Una actualización de la misma referencia cancela su ejecución anterior.
