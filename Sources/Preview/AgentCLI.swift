@@ -30,7 +30,7 @@ struct AgentOptions {
     static let help = actionHelp + navigationHelp + [
         "zorder auto show|clear|on|off",
         "session begin", "session run UUID focus|ensure-visible|navigate ...", "session end|cancel UUID",
-        "navigator show|hide", "mcp [--read-only]",
+        "scratchpad show|hide|toggle|assign|next|arrange|status", "scratchpad add ID", "navigator show|hide", "mcp [--read-only]",
         "zorder show (--app NAME|--bundle ID)", "zorder watch (--app NAME|--bundle ID) [--seconds 1..300]",
         "appearance show|set KEY=VALUE ...", "shortcuts show|set COMMAND CHORD|reset COMMAND",
         "motion show|serial|parallel|adaptive|async",
@@ -95,6 +95,12 @@ struct AgentOptions {
             }
             let command = args.prefix(2).joined(separator: " ")
             switch command {
+            case "scratchpad add":
+                guard args.count == 3, let id = UInt32(args[2]), id != 0 else { throw AgentError.usage }
+                try emit(ActionPort.terminal(.add, id: id))
+            case "scratchpad arrange", "scratchpad assign", "scratchpad next", "scratchpad show", "scratchpad hide", "scratchpad toggle", "scratchpad status":
+                guard args.count == 2, let request = Scratchpad.Request(rawValue: args[1]) else { throw AgentError.usage }
+                try emit(ActionPort.terminal(request))
             case "navigator show", "navigator hide":
                 guard args.count == 2 else { throw AgentError.usage }
                 try emit(ActionPort.navigator(args[1] == "show"))

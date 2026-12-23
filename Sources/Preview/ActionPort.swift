@@ -40,6 +40,7 @@ struct ActionReply: Codable, Sendable {
     private static var port: CFMessagePort?
     private static var handler: ((WindowAction) throws -> ActionReply)?
 
+    static var scratchpad: ((Scratchpad.Request, UInt32?) throws -> ActionReply)?
     private static weak var preferences: Preferences?
     static func start(preferences: Preferences, _ apply: @escaping (WindowAction) throws -> ActionReply) {
         let name = "local.nativecolumns.actions." + UUID().uuidString
@@ -51,6 +52,10 @@ struct ActionReply: Codable, Sendable {
             let reply: Data? = MainActor.assumeIsolated {
                 guard let handler = ActionPort.handler else { return nil }
                 do {
+                    if message == 9, let scratchpad = ActionPort.scratchpad {
+                        let request = try JSONDecoder().decode(Scratchpad.Input.self, from: data)
+                        return try JSONEncoder().encode(scratchpad(request.action, request.id))
+                    }
                     if message == 8, let preferences = ActionPort.preferences {
                         return try JSONDecoder().decode(SettingsRequest.self, from: data).execute(preferences)
                     }
@@ -118,6 +123,13 @@ struct ActionReply: Codable, Sendable {
             throw AgentError(code, failure.message ?? code)
         }
         return try JSONDecoder().decode(AgentSession.self, from: data)
+    }
+
+    static func terminal(_ request: Scratchpad.Request, id: UInt32? = nil) throws -> ActionReply {
+        let data = try exchange(9, data: JSONEncoder().encode(Scratchpad.Input(action: request, id: id)))
+        let reply = try JSONDecoder().decode(ActionReply.self, from: data)
+        if let error = reply.error { throw AgentError(error, reply.message ?? error) }
+        return reply
     }
 
     static func navigator(_ show: Bool) throws -> [String: Bool] {

@@ -11,6 +11,11 @@ final class Manager: NSObject, ApplicationRuntime {
 
     private var keyboard: KeyboardModel { monitor.preferences.keyboard }
     private let hotkeys = HotkeyRegistry()
+    private lazy var scratchpad = Scratchpad(preferences: monitor.preferences, visibility: { [weak self] amount in
+        self?.monitor.setScratchpadVisibility(amount)
+    }) { [weak self] window in
+        self?.activateWindow(window, reason: "scratchpad")
+    }
     private let transfer = WindowTransfer()
     private var movingWindow = false
     private var watchingKeys: Timer?
@@ -38,6 +43,7 @@ final class Manager: NSObject, ApplicationRuntime {
 
     func shutdown() {
         focusWatch.stop()
+        scratchpad.shutdown()
         animation.cancel()
         flushLayouts()
     }
@@ -188,12 +194,23 @@ final class Manager: NSObject, ApplicationRuntime {
             return LayoutState(space: id, strip: self.layouts[id], frames: self.diagramFrames[id] ?? [:],
                                animating: activity.animating, busy: activity.busy, outlineID: self.monitor.outlineID)
         }
+        ActionPort.scratchpad = { [weak self] request, id in
+            guard let self, !self.movingWindow, self.spaceSync == nil else { throw AgentError.changed }
+            let result = try self.scratchpad.perform(request, id: id)
+            if request != .status {
+                self.discovery.cache.invalidate()
+                self.schedule()
+            }
+            return result
+        }
         ActionPort.start(preferences: monitor.preferences) { [weak self] action in
             guard let self else { throw AgentError.changed }
             return try self.applyAction(action)
         }
         PasskeyCapture.shared.start()
+        monitor.scratchpadAnimating = { [weak self] in self?.scratchpad.animating == true }
         monitor.start()
+        scratchpad.refreshShade()
         syncNavigation()
     }
 
@@ -320,7 +337,7 @@ final class Manager: NSObject, ApplicationRuntime {
     }
 
     @objc private func processExited(_ notification: Notification) {
-        defer { schedule() }
+        defer { schedule(); scratchpad.refreshShade() }
         guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
               let launch = app.launchDate else { return }
         let before = journal
@@ -328,6 +345,7 @@ final class Manager: NSObject, ApplicationRuntime {
     }
 
     @objc private func spaceChanged(_ notification: Notification) {
+        scratchpad.refreshShade()
         spaceGeneration &+= 1
         let generation = spaceGeneration
         monitor.syncMenuSpace()
@@ -410,6 +428,9 @@ final class Manager: NSObject, ApplicationRuntime {
     }
 
     @objc private func applicationActivated(_ note: Notification) {
+        if let destination = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication {
+            scratchpad.applicationActivated(destination)
+        }
         monitor.syncMenuSpace()
         focusScheduler.cancelFirstWindow()
         guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
@@ -517,7 +538,17 @@ final class Manager: NSObject, ApplicationRuntime {
 
     private func run(_ command: Command?, retry: Int = 0, eventTime: Double? = nil, step: NavigationSteps.Step? = nil,
                      fading: UInt32? = nil, floatingTarget: SavedWindow? = nil) {
+        // AX discovery competes with the display link on activation. Defer
+        // routine reconciliation only, never keyboard commands or close recovery.
+        if command == nil, fading == nil, scratchpad.animating {
+            enqueue(after: 32)
+            return
+        }
         if command != nil && eventTime == nil { animation.onArrival = nil }
+        if let command, let request = Scratchpad.request(for: command) {
+            do { _ = try ActionPort.scratchpad?(request, nil) } catch { NSSound.beep() }
+            return
+        }
         if command == .navigator { Navigator.shared.toggle(); return }
         if command == .settings {
             monitor.togglePanel()

@@ -44,7 +44,7 @@ for restricted in (False, True):
                 expected.update(["appearance_set", "shortcut_set", "shortcut_reset", "focus", "visit_space", "navigate", "ensure_visible", "session_begin", "session_end", "session_cancel"])
             assert names == expected
             assert "slideMS" in call("appearance_show")
-            assert len(call("shortcuts_show")["shortcuts"]) == 32
+            assert len(call("shortcuts_show")["shortcuts"]) == 36
             if restricted:
                 assert rpc("tools/call", dict(name="appearance_set", arguments={"speed":"1"}))["error"]["code"] == -32602
             invalid = dict(name="focus", arguments={"id": 1 if restricted else False})

@@ -13,6 +13,10 @@
 |---|---|
 | ⌃ ⌥ , | Show or hide the settings panel |
 | ⌃ ⌥ Space | Open the window navigator |
+| ⌃ ⌥ S | Show or hide the scratchpad group |
+| ⌃ ⌥ ⇧ S | Add or release the focused application |
+| ⌃ ⌥ N | Focus the next scratchpad app |
+| ⌃ ⌥ R | Arrange the floating group |
 | ⌥ ⇧ L | Switch the current desktop between tiled and floating modes |
 | ⌥ ⇧ Space | Detach the active window or return it to the columns |
 | ⌥ T | Enable or recalculate the columns on this desktop |
@@ -105,6 +109,36 @@ The tab bar occupies 40 pt above the column and appears for two or more windows.
 All windows share the same position and size. The selected window comes to the front. The others stay open behind it. A translucent app can reveal the window underneath. Mission Control can show each window separately.
 
 The tab bar disappears during horizontal scrolling. This version does not support preset heights or continuous vertical scrolling.
+
+## Global scratchpad (experimental)
+
+Focus a standard window and press **⌃⌥⇧S** to share its running application across
+normal desktops. The operation affects **all windows of that process**. Keep its
+windows on one desktop before adding it. To return the application to the current
+desktop, focus it and press **⌃⌥⇧S** again.
+
+**⌃⌥S** shows or hides the group. **⌃⌥N** switches focus within it.
+Changing focus to another regular app hides the group without ending the sessions.
+An accent line under the menu bar item indicates the scratchpad is active.
+A translucent shade behind the windows lets clicks through. The group slides up
+by at most 22 points as the shade fades in. Toggle again to reverse the motion.
+The transition follows the configured speed and skips animation with Reduce
+Motion or the Instant style.
+
+Adding a member or pressing **⌃⌥R** centers the windows with an 18-point gap.
+Ghostty can shrink to fit beside fixed-size windows. iPhone Mirroring and other
+apps keep their native sizes. Drag or resize windows freely. Reopening the group
+preserves your changes. Windows can overlap when space runs out.
+
+Membership survives a manager restart and ends when the app quits. If the
+scratchpad is empty, **⌃⌥S** starts a dedicated Ghostty instance. No Quick
+Terminal binding is required.
+
+The installed CLI accepts `scratchpad show|hide|toggle|assign|next|arrange|status`.
+Use `scratchpad add ID` to include a standard window by its WindowServer ID.
+Launch and hiding are asynchronous. Use `scratchpad status` to check the result.
+Space assignment uses optional private SkyLight functions and checks the resulting
+window membership. Full-screen Spaces are outside the supported desktop list.
 
 ## Window navigator and Computer Use
 

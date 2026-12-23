@@ -283,11 +283,11 @@ final class ScrollAnimation: NSObject {
     }
 }
 
-private typealias PositionResult = (write: MotionTelemetry.Write, end: Double)
+typealias PositionResult = (write: MotionTelemetry.Write, end: Double)
 
 // Workers retain only the AX handle and immutable metadata. Each PID has
 // one writer. Slide state and telemetry are updated on the main actor.
-private struct PositionJob: @unchecked Sendable {
+struct PositionJob: @unchecked Sendable {
     let pid: Int32
     let index: Int
     let progress: CGFloat

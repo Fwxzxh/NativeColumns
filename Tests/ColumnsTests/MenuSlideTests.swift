@@ -482,3 +482,30 @@ func rapidLandingsIgnoreOldConfirmationAndUseLiveTiming() async throws {
     #expect(button.title == " 4")
     #expect(card.superlayer == nil)
 }
+
+@MainActor @Test func scratchpadMarkerKeepsMenuWidthAndSpaceNumber() throws {
+    _ = NSApplication.shared
+    for width: CGFloat in [38, 106] {
+        let item = NSStatusBar.system.statusItem(withLength: width)
+        defer { NSStatusBar.system.removeStatusItem(item) }
+        let button = try #require(item.button)
+        button.wantsLayer = true
+        button.title = width == 38 ? "" : " 4"
+        button.window?.contentView?.layoutSubtreeIfNeeded()
+        let parent = try #require(button.layer)
+        let animator = MenuAnimator()
+        let original = parent.sublayers ?? []
+        animator.setScratchpadVisibility(0.5, on: button)
+        let marker = try #require(parent.sublayers?.first { !original.contains($0) })
+        #expect(marker.opacity == 0.5)
+        let initialWidth = marker.bounds.width
+        animator.setScratchpadVisibility(1, on: button)
+        #expect(marker.bounds.width > initialWidth)
+        #expect(marker.frame.midX == parent.bounds.midX)
+        #expect(parent.bounds.contains(marker.frame))
+        #expect(item.length == width)
+        #expect(button.title == (width == 38 ? "" : " 4"))
+        animator.setScratchpadVisibility(0, on: button)
+        #expect(marker.superlayer == nil)
+    }
+}

@@ -64,7 +64,7 @@ struct Window {
             var keys = [kAXRoleAttribute, kAXSubroleAttribute, kAXModalAttribute,
                         kAXMinimizedAttribute, "AXFullScreen", kAXParentAttribute]
             let isArdia = facts.bundle == WindowRules.ardia
-            let needsTitle = isArdia || WindowRules.browser(facts.bundle)
+            let needsTitle = facts.bundle == Scratchpad.bundle || isArdia || WindowRules.browser(facts.bundle)
                 || rules.contains { $0.bundle == facts.bundle && $0.scope == .title }
             if needsTitle { keys.append(kAXTitleAttribute) }
             if isArdia { keys.append(kAXSizeAttribute) }
@@ -109,6 +109,9 @@ struct Window {
         }
         inspect?(facts)
         var result = WindowRules.classify(facts, rules: rules)
+        if result.mode == .tiled, Scratchpad.identifies(bundle: facts.bundle, title: facts.title) {
+            result = Decision(.floating, "Terminal de NativeColumns")
+        }
         let minimum = AppSizeConstraints.minimum(facts.bundle)
         if result.mode == .tiled && (minimum.width > gaps.box(area).width || minimum.height > gaps.box(area).height) {
             result = Decision(.floating, "Mínimo mayor que el área útil")

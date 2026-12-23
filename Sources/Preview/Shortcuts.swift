@@ -18,6 +18,10 @@ struct Shortcut {
         Shortcut(.tile, kVK_ANSI_T),
         Shortcut(.toggleLayout, kVK_ANSI_L, shift: true),
         Shortcut(.restore, kVK_ANSI_T, shift: true),
+        Shortcut(.scratchpadAssign, kVK_ANSI_S, shift: true, control: true),
+        Shortcut(.scratchpadArrange, kVK_ANSI_R, control: true),
+        Shortcut(.scratchpadNext, kVK_ANSI_N, control: true),
+        Shortcut(.scratchpad, kVK_ANSI_S, control: true),
         Shortcut(.navigator, kVK_Space, control: true),
         Shortcut(.settings, kVK_ANSI_Comma, control: true),
         Shortcut(.quit, kVK_ANSI_Q, control: true)
@@ -60,6 +64,10 @@ extension Shortcut {
         case .toggleLayout: "Alternar tiling y flotante"
         case .toggleFloating: "Alternar ventana flotante"
         case .quit: "Salir de NativeColumns"
+        case .scratchpad: "Mostrar u ocultar scratchpad"
+        case .scratchpadAssign: "Añadir o retirar app del scratchpad"
+        case .scratchpadArrange: "Ordenar ventanas del scratchpad"
+        case .scratchpadNext: "Siguiente app del scratchpad"
         case .navigator: "Navegador de ventanas"
         case .settings: "Mostrar u ocultar ajustes"
         case .left: "Columna izquierda"

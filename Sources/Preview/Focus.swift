@@ -36,6 +36,25 @@ final class FocusMonitor: NSObject {
 
     private let controls = ControlPanel()
     private let menuAnimator = MenuAnimator()
+    private var scratchpadActive = false
+    private var menuDescription = "NativeColumns"
+
+    func setScratchpadVisibility(_ amount: Double) {
+        guard let button = status?.button else { return }
+        menuAnimator.setScratchpadVisibility(amount, on: button)
+        guard scratchpadActive != (amount > 0) else { return }
+        scratchpadActive = amount > 0
+        updateMenuHelp(button)
+    }
+
+    private func updateMenuHelp(_ button: NSStatusBarButton) {
+        let description = menuDescription + (scratchpadActive ? " · Scratchpad activo" : "")
+        let tip = description + "\nClic derecho para configurar · ⌥ clic para alternar modo"
+        if button.toolTip != tip {
+            button.toolTip = tip
+            button.setAccessibilityLabel(description)
+        }
+    }
 
     func scrollMenu(_ desktop: Desktop, focus: UInt32) {
         guard scrolling, let current = glyphSpace, current.id == desktop.id,
@@ -368,8 +387,14 @@ final class FocusMonitor: NSObject {
         schedule(after: 0)
     }
 
+    var scratchpadAnimating: () -> Bool = { false }
+
     private func refresh() {
         guard !scrolling else { return }
+        if scratchpadAnimating() {
+            schedule(after: 0.032)
+            return
+        }
         let desktop = Desktop.current()
         // Mission Control can report no current desktop between two valid ones.
         // Keep the previous diagram briefly so the incoming direction survives.
@@ -437,12 +462,8 @@ final class FocusMonitor: NSObject {
                 updateMenu(button, current: current, desktop: desktop, trusted: trusted, focus: focusedID)
                 let position = focusedID.flatMap { glyph?.diagram?.tabPosition(for: $0) }
                 let count = glyph?.floatingMap.map { $0.windows.count == 1 ? " · 1 ventana" : " · \($0.windows.count) ventanas" } ?? ""
-                let description = label + panelTitle + count + (position.map { " · Pestaña \($0.index) de \($0.count)" } ?? "")
-                let tip = description + "\nClic derecho para configurar · ⌥ clic para alternar modo"
-                if button.toolTip != tip {
-                    button.toolTip = tip
-                    button.setAccessibilityLabel(description)
-                }
+                menuDescription = label + panelTitle + count + (position.map { " · Pestaña \($0.index) de \($0.count)" } ?? "")
+                updateMenuHelp(button)
             }
         }
         if panel.title != panelTitle { panel.title = panelTitle }

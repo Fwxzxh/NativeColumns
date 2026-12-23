@@ -144,6 +144,33 @@ struct MenuMotion {
 
 @MainActor final class MenuAnimator {
     private let viewport = CALayer()
+    private let scratchpad = CALayer()
+
+    func setScratchpadVisibility(_ amount: Double, on button: NSStatusBarButton) {
+        guard let parent = button.layer else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        guard amount > 0 else { scratchpad.removeFromSuperlayer(); return }
+        if scratchpad.superlayer == nil {
+            scratchpad.backgroundColor = NSColor.controlAccentColor.cgColor
+            scratchpad.cornerRadius = 1.25
+            scratchpad.shadowColor = NSColor.black.cgColor
+            scratchpad.shadowOpacity = 0.32
+            scratchpad.shadowOffset = .zero
+            scratchpad.shadowRadius = 1
+            scratchpad.zPosition = 1
+            scratchpad.autoresizingMask = [.layerMinXMargin, .layerMaxXMargin,
+                                           button.isFlipped ? .layerMinYMargin : .layerMaxYMargin]
+            parent.addSublayer(scratchpad)
+        }
+        let width = 10 + 8 * amount
+        scratchpad.frame = CGRect(x: parent.bounds.midX - width / 2,
+                                  y: button.isFlipped ? parent.bounds.maxY - 4 : 1.5,
+                                  width: width, height: 2.5)
+        scratchpad.opacity = Float(amount)
+    }
+
     private let diagram = MenuTrack(vertical: false)
     private let number = MenuTrack(vertical: true)
     var motion = MenuMotion()
@@ -212,7 +239,10 @@ struct MenuMotion {
               let bitmap = button.bitmapImageRepForCachingDisplay(in: bounds) else { return nil }
         let hidden = viewport.isHidden
         viewport.isHidden = true
+        // Keep the global indicator out of the per-Space slide snapshots.
+        scratchpad.isHidden = true
         button.cacheDisplay(in: bounds, to: bitmap)
+        scratchpad.isHidden = false
         viewport.isHidden = hidden
         guard let image = bitmap.cgImage else { return nil }
         // The native image has an inset even inside the intrinsic cell width.
