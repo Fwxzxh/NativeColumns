@@ -9,6 +9,8 @@ final class FocusMonitor: NSObject {
     lazy var panel = PreferencesPanel(model: preferences)
     let tabs = TabBars()
     private let border = OutlinePanel()
+    private let missionOutline = MissionOutline()
+    private var overview = MissionControlOverlays()
     var outlineID: UInt32? { border.isVisible ? UInt32(exactly: border.windowNumber) : nil }
     private let windowID = dlsym(dlopen(nil, RTLD_LAZY), "_AXUIElementGetWindow")
     private var observer: AXObserver?
@@ -23,6 +25,7 @@ final class FocusMonitor: NSObject {
     func setScrolling(_ moving: Bool) {
         scrolling = moving
         if moving {
+            missionOutline.stop()
             tabs.hide()
             pending?.cancel()
             border.orderOut(nil)
@@ -236,6 +239,12 @@ final class FocusMonitor: NSObject {
             button.imagePosition = .imageLeading
             button.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
         }
+        NotificationCenter.default.addObserver(self, selector: #selector(outlineOcclusionChanged),
+            name: NSWindow.didChangeOcclusionStateNotification, object: border)
+        gestureMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.gesture, .swipe]) { [weak self] event in
+            guard event.type == .swipe || event.touches(matching: .touching, in: nil).count >= 3 else { return }
+            self?.watchEntry()
+        }
         menuShortcut.start(self)
         preferences.redraw = { [weak self] in self?.refresh() }
         let center = NSWorkspace.shared.notificationCenter
@@ -327,6 +336,38 @@ final class FocusMonitor: NSObject {
         return (value as! AXUIElement)
     }
 
+    // Occlusion can arrive after the first part of a trackpad swipe. During
+    // multi-finger contact, check just the outlined window, without AX scans.
+    private var gestureMonitor: Any?
+    private var entryDisplay: CADisplayLink?
+    private var entryDeadline: CFTimeInterval = 0
+
+    private func watchEntry() {
+        guard !scrolling, !overview.suspended, border.isVisible,
+              let screen = border.screen, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
+        entryDeadline = CACurrentMediaTime() + 0.3
+        guard entryDisplay == nil else { return }
+        let link = screen.displayLink(target: self, selector: #selector(checkEntry))
+        entryDisplay = link
+        link.add(to: .main, forMode: .common)
+    }
+
+    @objc private func checkEntry() {
+        guard CACurrentMediaTime() < entryDeadline, !scrolling, !overview.suspended,
+              border.isVisible, let id = border.outlinedID else {
+            entryDisplay?.invalidate()
+            entryDisplay = nil
+            return
+        }
+        if MissionOutline.isShrinking(id) { refresh() }
+    }
+
+    // A swipe can leave the same app, window and Space active, with no AX event.
+    @objc private func outlineOcclusionChanged() {
+        guard border.isVisible, !border.occlusionState.contains(.visible), !overview.suspended else { return }
+        schedule(after: 0)
+    }
+
     private func refresh() {
         guard !scrolling else { return }
         let desktop = Desktop.current()
@@ -352,7 +393,27 @@ final class FocusMonitor: NSObject {
         }
         if preferences.available != (desktop != nil) { preferences.available = desktop != nil }
         let strip = desktop.flatMap { layout($0.id) }
-        if trusted, let desktop, let strip {
+        let needsRows = overview.suspended || (desktop != nil && (preferences.outline || panel.isVisible || trusted))
+        let rows = needsRows ? CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0)
+            as? [[String: Any]] ?? [] : []
+        let wasSuspended = overview.suspended
+        if let screen = NSScreen.screens.first,
+           overview.shouldHideBorder(rows: rows, screen: screen.frame.size, now: CACurrentMediaTime(),
+                               bundle: { NSRunningApplication(processIdentifier: $0)?.bundleIdentifier }) {
+            let enteringID = border.isVisible ? border.outlinedID : nil
+            missionOutline.update(strip, rows: rows, screen: screen, preferences: preferences,
+                                  enteringID: enteringID)
+            border.orderOut(nil)
+            tabs.hide()
+            schedule(after: overview.retryDelay)
+            return
+        }
+        defer { missionOutline.stop() }
+        if overview.finishing {
+            // Keep the tabs out until the Dock clears. Refresh AX focus again
+            // on completion, even when the swipe stays in the same app.
+            schedule(after: overview.retryDelay)
+        } else if trusted, let desktop, let strip {
             tabs.sync(strip, frames: frames(desktop.id), desktop: desktop, preferences: preferences)
         } else { tabs.clear() }
         let active = strip != nil
@@ -361,11 +422,7 @@ final class FocusMonitor: NSObject {
         let tiled = trusted && active
         let mode = tiled ? "Tiling" : "Flotante"
         let panelTitle = "NativeColumns · " + mode + " · " + statusText
-        func visibleRows() -> [[String: Any]] {
-            CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0)
-                as? [[String: Any]] ?? []
-        }
-        let floatingRows = trusted && !active && desktop != nil ? visibleRows() : nil
+        let floatingRows = trusted && !active && desktop != nil ? rows : nil
         var focusedID: UInt32?
         defer {
             if let button = status?.button {
@@ -426,7 +483,6 @@ final class FocusMonitor: NSObject {
         else { border.orderOut(nil); return }
         fallback = (active || panel.isVisible) && (id == 0 || observer == nil)
         // WindowServer returns visible windows front to back, even without AX.
-        let rows = floatingRows ?? visibleRows()
         for (index, row) in rows.enumerated() {
             guard row["kCGWindowOwnerPID"] as? pid_t == owner,
                   let layer = row["kCGWindowLayer"] as? Int, id != 0 || layer == 0,
@@ -458,7 +514,8 @@ final class FocusMonitor: NSObject {
             })
             if trusted, id != 0, strip?.showsFocusBorder(for: id, mode: result.mode, onScreen: visible) == true {
                 let above = index > 0 ? rows[index - 1]["kCGWindowNumber"] as? UInt32 : nil
-                border.draw(frame, id: id, owner: owner, windowAbove: above, preferences: preferences)
+                border.draw(frame, id: id, owner: owner, windowAbove: above, preferences: preferences,
+                            restoring: wasSuspended)
             } else {
                 border.orderOut(nil)
             }

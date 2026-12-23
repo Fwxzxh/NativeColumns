@@ -5,6 +5,7 @@ import Columns
 // outlines to disjoint, pixel-aligned quadrants of the same rectangle.
 final class OutlineView: NSView {
     private let root = CALayer()
+    private let artwork = CALayer()
     private let clips = (0..<4).map { _ in CALayer() }
     private let rings = (0..<4).map { _ in CALayer() }
 
@@ -12,14 +13,37 @@ final class OutlineView: NSView {
         super.init(frame: frame)
         layer = root
         wantsLayer = true
+        artwork.anchorPoint = .zero
+        root.addSublayer(artwork)
         for i in clips.indices {
             clips[i].masksToBounds = true
             clips[i].addSublayer(rings[i])
-            root.addSublayer(clips[i])
+            artwork.addSublayer(clips[i])
         }
     }
 
     required init?(coder: NSCoder) { nil }
+
+    // Position and opacity share one commit. Only opacity is interpolated:
+    // geometry must stay locked to the current WindowServer sample.
+    func present(_ rect: CGRect, opacity: Float, first: Bool, entering: Bool = false) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        let y = root.isGeometryFlipped ? bounds.height - rect.maxY : rect.minY
+        artwork.position = CGPoint(x: rect.minX, y: y)
+        artwork.setAffineTransform(CGAffineTransform(scaleX: rect.width / artwork.bounds.width,
+                                                   y: rect.height / artwork.bounds.height))
+        if first { artwork.removeAnimation(forKey: "landing") }
+        guard first || artwork.opacity != opacity else { return }
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = first ? (entering ? opacity : 0) : (artwork.presentation()?.opacity ?? artwork.opacity)
+        fade.toValue = opacity
+        fade.duration = 0.045
+        fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        artwork.opacity = opacity
+        artwork.add(fade, forKey: "landing")
+    }
 
     func cancelEntrance() {
         for ring in rings { ring.removeAnimation(forKey: "focusEntrance") }
@@ -70,6 +94,7 @@ final class OutlineView: NSView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
+        artwork.bounds = CGRect(origin: .zero, size: size)
         for i in clips.indices {
             let clip = clips[i]
             clip.isHidden = uniform && i != 0
@@ -126,7 +151,25 @@ final class OutlinePanel: NSPanel {
         contentView = outline
     }
 
-    func draw(_ rect: CGRect, id: UInt32, owner: pid_t, windowAbove: UInt32?, preferences: Preferences) {
+    private(set) var outlinedID: UInt32?
+    private var trackingBounds: CGRect?
+
+    func track(_ rect: CGRect, destination: CGRect, opacity: CGFloat, id: UInt32,
+               owner: pid_t, preferences: Preferences, entering: Bool) {
+        let first = !isVisible
+        if first {
+            trackingBounds = nil
+            draw(destination, id: id, owner: owner, windowAbove: nil, preferences: preferences,
+                 restoring: true, tracking: true)
+        }
+        guard let base = trackingBounds else { return }
+        let local = MissionPath.localBounds(frame: rect, destination: destination, base: base)
+        outline.present(local, opacity: Float(opacity), first: first, entering: entering)
+        if first { orderFrontRegardless() }
+    }
+
+    func draw(_ rect: CGRect, id: UInt32, owner: pid_t, windowAbove: UInt32?, preferences: Preferences,
+              restoring: Bool = false, tracking: Bool = false) {
         let width = CGFloat(preferences.thickness)
         let gap = CGFloat(preferences.borderGap)
         guard let screen = NSScreen.screens.first, preferences.outline,
@@ -146,8 +189,10 @@ final class OutlinePanel: NSPanel {
                           radii: corners.outerRadii(size: rect.size, margin: width + gap),
                           width: width, continuous: preferences.continuousCorners,
                           color: preferences.accent.color.cgColor)
-        if frame != bounds { setFrame(bounds, display: false) }
-        let reduced = !preferences.animateOutline || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+        let padding = tracking ? MissionPath.revealDistance : 0
+        let canvas = bounds.insetBy(dx: -padding, dy: -padding)
+        if frame != canvas { setFrame(canvas, display: false) }
+        let reduced = restoring || !preferences.animateOutline || NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let effect = entrance.transition(id: id, owner: owner, visible: isVisible,
                                          time: CACurrentMediaTime(), style: preferences.motionStyle,
                                          speed: preferences.motionSpeed, reduceMotion: reduced)
@@ -162,6 +207,11 @@ final class OutlinePanel: NSPanel {
         if let effect {
             outline.animate(effect, style: preferences.motionStyle, accent: preferences.accent.color)
         }
+        if tracking {
+            trackingBounds = CGRect(origin: CGPoint(x: padding, y: padding), size: bounds.size)
+            return
+        }
+        outlinedID = id
         // Keep PiP and dialogs above the ring, including normal-level overlays.
         // Recheck when the app raises its window even if focus hasn't changed.
         if !isVisible || windowAbove != UInt32(exactly: windowNumber) {
