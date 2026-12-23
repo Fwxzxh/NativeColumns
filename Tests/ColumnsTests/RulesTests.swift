@@ -12,7 +12,7 @@ private func standard(_ app: String = "test") -> WindowFacts {
 }
 
 @Test func nativeUtilitiesStayFloating() {
-    for name in ["SystemPreferences", "iphonesimulator", "PhotoBooth", "Calculator", "ScreenSharing", "remotedesktop"] {
+    for name in ["SystemPreferences", "iphonesimulator", "PhotoBooth", "Calculator", "ScreenContinuity", "ScreenSharing", "remotedesktop"] {
         #expect(WindowRules.classify(standard("com.apple." + name)).mode == .floating)
     }
     #expect(WindowRules.classify(standard("com.apple.finder")).mode == .tiled)

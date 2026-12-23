@@ -78,7 +78,7 @@ public struct WindowRule: Identifiable, Codable, Equatable, Sendable {
 public enum WindowRules {
     private static let utilities: Set<String> = [
         "com.apple.calculator", "com.apple.systempreferences", "com.apple.iphonesimulator",
-        "com.apple.screensharing", "com.apple.photobooth", "com.apple.remotedesktop"
+        "com.apple.screencontinuity", "com.apple.screensharing", "com.apple.photobooth", "com.apple.remotedesktop"
     ]
     private static let system: Set<String> = [
         "com.apple.dock", "com.apple.controlcenter", "com.apple.spotlight",

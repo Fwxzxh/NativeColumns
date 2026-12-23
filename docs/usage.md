@@ -291,7 +291,7 @@ NativeColumns does not force modal windows, fixed windows, or windows too large 
 
 The panel shows the classification of the focused window and the reason for it. **Columnas** means that the window supports tiling. NativeColumns arranges it only after you activate the desktop. Floating windows keep their position and size without a focus border. Ignored windows have no place in the layout and no focus border. On an active desktop, NativeColumns retries detection of pending windows up to three times.
 
-System Settings, Calculator, Photo Booth, Simulator, Screen Sharing, and Remote Desktop float. NativeColumns filters out overlays and secondary windows. Title-based detection of floating video works only for known browsers and titles in Spanish or English. Without Accessibility access, the panel provides only a partial estimate.
+System Settings, Calculator, Photo Booth, Simulator, iPhone Mirroring, Screen Sharing, and Remote Desktop float. NativeColumns filters out overlays and secondary windows. Title-based detection of floating video works only for known browsers and titles in Spanish or English. Without Accessibility access, the panel provides only a partial estimate.
 
 In Ardia, NativeColumns identifies Bitwarden passkey requests by a height of 570 pt and a width of 380, 480, or 600 pt. If the title contains “Bitwarden”, equals “Ardia”, or is still empty, a window of that size floats. This heuristic can match another window of the same size. The rule does not save titles or read page content.
 
