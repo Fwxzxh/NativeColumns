@@ -1,5 +1,5 @@
 import Columns
-import Foundation
+import AppKit
 import Testing
 @testable import Preview
 
@@ -58,7 +58,10 @@ import Testing
     let terminal = ScratchpadLayout.Member(id: 1, size: CGSize(width: 1100, height: 680), flexible: true)
     for width in [1800, 1300] {
         let area = CGRect(x: 0, y: 43, width: width, height: 1114)
-        let frames = ScratchpadLayout.frames([phone, terminal], in: area)
+        let reversed = ScratchpadLayout.frames([phone, terminal], in: area)
+        #expect(reversed[2]?.size == phone.size)
+        #expect(try #require(reversed[2]).maxX + 18 == #require(reversed[1]).minX)
+        let frames = ScratchpadLayout.frames([terminal, phone], in: area)
         let left = try #require(frames[1])
         let right = try #require(frames[2])
         #expect(right.size == phone.size)
@@ -122,6 +125,61 @@ import Testing
             for frame in 0...frames {
                 let t = Double(frame) / Double(frames)
                 #expect(abs(exit.value(at: t) - entrance.value(at: 1 - t)) < 1e-12)
+            }
+        }
+    }
+}
+
+@MainActor @Test func scratchpadBarKeepsFocusAndRoutesClicks() throws {
+    _ = NSApplication.shared
+    let bar = ScratchpadBar()
+    defer { bar.visibility(0) }
+    let app = NSRunningApplication.current
+    var selected: pid_t?
+    bar.action = { if case .select(let pid) = $0 { selected = pid } }
+    bar.visibility(1)
+    bar.present([app], active: app.processIdentifier, animated: false)
+    #expect(!bar.canBecomeKey && !bar.canBecomeMain)
+    #expect(bar.isVisible)
+    #expect(bar.frame.height == 48)
+    let content = try #require(bar.contentView)
+    content.layoutSubtreeIfNeeded()
+    func buttons(_ view: NSView) -> [NSButton] {
+        if let button = view as? NSButton { return [button] }
+        return view.subviews.flatMap { buttons($0) }
+    }
+    let controls = buttons(content)
+    #expect(controls.count == 3)
+    let first = try #require(controls.first)
+    #expect(content.bounds.contains(first.convert(first.bounds, to: content)))
+    first.performClick(nil)
+    #expect(selected == app.processIdentifier)
+    bar.visibility(0)
+    #expect(!bar.isVisible)
+}
+
+@MainActor @Test func scratchpadTabContentsStayInsideFocusCapsule() throws {
+    _ = NSApplication.shared
+    for name in ["Ghostty", "Duplicación del iPhone", String(repeating: "W", count: 80)] {
+        for compact in [false, true] {
+            let button = ScratchpadButton(title: "", target: nil, action: nil)
+            button.font = .systemFont(ofSize: 13, weight: .medium)
+            button.configureTab(name: name, icon: NSImage(size: CGSize(width: 512, height: 512)), compact: compact)
+            let image = try #require(button.subviews.compactMap { $0 as? NSImageView }.first)
+            #expect(image.frame.size == CGSize(width: 22, height: 22))
+            #expect(image.frame.midY == button.bounds.midY)
+            let label = button.subviews.compactMap { $0 as? NSTextField }.first
+            if compact {
+                #expect(label == nil)
+                #expect(image.frame.midX == button.bounds.midX)
+            } else {
+                let text = try #require(label)
+                #expect(image.frame.minX == 13)
+                #expect(text.frame.minX - image.frame.maxX == 6)
+                #expect(button.bounds.maxX - text.frame.maxX == 13)
+                #expect(button.bounds.insetBy(dx: 0, dy: 6).contains(text.frame))
+                if name.count < 30 { #expect(text.frame.width >= text.intrinsicContentSize.width + 5) }
+                else { #expect(button.bounds.width == ScratchpadButton.maximumWidth) }
             }
         }
     }

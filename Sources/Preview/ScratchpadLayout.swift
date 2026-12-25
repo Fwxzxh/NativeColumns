@@ -13,13 +13,12 @@ enum ScratchpadLayout {
         let gap: CGFloat = 18
         let box = area.insetBy(dx: gap, dy: gap)
         guard !members.isEmpty, !box.isEmpty else { return [:] }
-        let sorted = members.sorted { $0.flexible && !$1.flexible }
-        let flexible = sorted.filter(\.flexible).count
-        let fixed = sorted.filter { !$0.flexible }.reduce(CGFloat.zero) { $0 + $1.size.width }
-        let available = (box.width - fixed - gap * CGFloat(sorted.count - 1)) / CGFloat(max(1, flexible))
+        let flexible = members.filter(\.flexible).count
+        let fixed = members.filter { !$0.flexible }.reduce(CGFloat.zero) { $0 + $1.size.width }
+        let available = (box.width - fixed - gap * CGFloat(members.count - 1)) / CGFloat(max(1, flexible))
         var rows: [[(UInt32, CGSize)]] = [[]]
         var width: CGFloat = 0
-        for item in sorted {
+        for item in members {
             var size = item.size
             if item.flexible {
                 size.width = min(box.width, size.width, available >= 480 ? floor(available) : box.width)

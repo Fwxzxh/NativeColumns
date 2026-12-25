@@ -118,6 +118,10 @@ windows on one desktop before adding it. To return the application to the curren
 desktop, focus it and press **⌃⌥⇧S** again.
 
 **⌃⌥S** shows or hides the group. **⌃⌥N** switches focus within it.
+The floating bar at the top lets you click to focus, drag to reorder, or right-click
+to return an app to the current desktop. Use + to add an app visible on this desktop
+and … to arrange or hide the group. After three seconds, move the pointer to the
+top center of the desktop to reveal the bar again.
 Changing focus to another regular app hides the group without ending the sessions.
 An accent line under the menu bar item indicates the scratchpad is active.
 A translucent shade behind the windows lets clicks through. The group slides up

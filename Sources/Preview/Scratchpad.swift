@@ -10,6 +10,8 @@ final class Scratchpad {
     }
     private let preferences: Preferences
     private let motion = ScratchpadMotion()
+    private let bar = ScratchpadBar()
+    private var lastFocused: pid_t?
     var animating: Bool { motion.animating }
     private var speed: Double { preferences.motionStyle == .instant ? 0 : preferences.motionSpeed }
 
@@ -24,7 +26,8 @@ final class Scratchpad {
     func refreshShade() {
         shadeWork.schedule(after: .milliseconds(12)) { [weak self] in
             guard let self, !self.motion.closing else { return }
-            guard self.entries.contains(where: { self.app($0)?.isActive == true }),
+            let apps = self.entries.compactMap(self.app)
+            guard let active = apps.first(where: { $0.isActive }),
                   let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0) as? [[String: Any]],
                   let bottom = rows.reversed().first(where: { row in
                       self.entries.contains { $0.id == row["kCGWindowNumber"] as? UInt32 &&
@@ -33,7 +36,9 @@ final class Scratchpad {
                 self.motion.dismissShade()
                 return
             }
+            self.lastFocused = active.processIdentifier
             self.motion.showShade(below: id)
+            self.bar.present(apps, active: active.processIdentifier, animated: self.speed > 0)
         }
     }
     nonisolated static let bundle = "com.mitchellh.ghostty"
@@ -113,11 +118,49 @@ final class Scratchpad {
 
     init(preferences: Preferences, visibility: @escaping (Double) -> Void, focus: @escaping (Window) -> Void) {
         self.preferences = preferences
-        motion.onVisibility = visibility
         self.focus = focus
         entries = UserDefaults.standard.data(forKey: Self.key).flatMap {
             try? JSONDecoder().decode([SavedWindow].self, from: $0)
         } ?? []
+        motion.onVisibility = { [weak bar] value in
+            visibility(value)
+            bar?.visibility(value)
+        }
+        bar.action = { [weak self] action in
+            guard let self, !motion.closing else { return }
+            do { try handle(action) }
+            catch { bar.showError((error as? AgentError)?.message ?? "No se pudo cambiar el scratchpad.") }
+        }
+    }
+
+    private func handle(_ action: ScratchpadBar.Action) throws {
+        guard let desktop = Desktop.current(), entries.contains(where: { app($0)?.isActive == true })
+            else { throw AgentError.changed }
+        switch action {
+        case .select(let pid):
+            guard let item = entries.first(where: { $0.pid == pid }), let window = member(item)
+                else { throw AgentError.changed }
+            autoHide.cancel()
+            focus(window)
+            refreshShade()
+        case .move(let pid, let destination):
+            guard pid != destination, let from = entries.firstIndex(where: { $0.pid == pid }),
+                  let to = entries.firstIndex(where: { $0.pid == destination }) else { return }
+            var reordered = entries
+            reordered.insert(reordered.remove(at: from), at: to)
+            entries = reordered
+            _ = try perform(.arrange)
+        case .remove(let pid):
+            guard let index = entries.firstIndex(where: { $0.pid == pid }) else { return }
+            motion.cancel()
+            try restore(member(entries[index])?.record ?? entries[index], to: desktop.id)
+            entries.remove(at: index)
+            if !entries.isEmpty { _ = try perform(.show) }
+            refreshShade()
+        case .add(let id): _ = try perform(.add, id: id)
+        case .arrange: _ = try perform(.arrange)
+        case .hide: _ = try perform(.hide)
+        }
     }
 
     nonisolated static func request(for command: Command) -> Request? {
@@ -303,7 +346,8 @@ final class Scratchpad {
         for window in group { try share(window.record) }
         let records = group.map(\.record)
         if records.count == entries.count && records != entries { entries = records }
-        let active = group.firstIndex { $0.app == front } ?? 0
+        let active = group.firstIndex { $0.app == front }
+            ?? group.firstIndex { $0.record.pid == lastFocused } ?? 0
         let selected = request == .next ? (active + 1) % group.count : active
         if motion.closing || (group.allSatisfy({ $0.app.isHidden }) && [.show, .toggle, .next].contains(request)) {
             motion.animate(group, in: desktop.area, opening: true, speed: speed)
