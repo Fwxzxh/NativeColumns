@@ -87,13 +87,15 @@ final class OutlineView: NSView {
     }
 
     func render(size: CGSize, scale: CGFloat, radii: [CGFloat], thickness: CGFloat,
-                continuous: Bool, color: CGColor) {
+                continuous: Bool, color: CGColor, origin: CGPoint = .zero, canvasHeight: CGFloat? = nil) {
         let uniform = radii.allSatisfy { $0 == radii[0] }
         let x = (size.width * scale / 2).rounded() / scale
         let y = (size.height * scale / 2).rounded() / scale
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
+        let originY = root.isGeometryFlipped ? (canvasHeight ?? size.height) - origin.y - size.height : origin.y
+        artwork.position = CGPoint(x: origin.x, y: originY)
         artwork.bounds = CGRect(origin: .zero, size: size)
         for i in clips.indices {
             let clip = clips[i]
@@ -116,6 +118,22 @@ final class OutlineView: NSView {
     }
 }
 
+struct DividerCanvas {
+    let maximum: CGRect
+    let bounds: CGRect
+    private(set) var latest: CGRect?
+
+    mutating func sample(_ observed: CGRect) -> CGRect? {
+        guard !observed.isEmpty else { return nil }
+        let local = MissionPath.localBounds(frame: observed, destination: maximum,
+                                            base: CGRect(origin: .zero, size: bounds.size))
+        let next = local.offsetBy(dx: bounds.minX, dy: bounds.minY)
+        guard next != latest else { return nil }
+        latest = next
+        return local
+    }
+}
+
 final class OutlinePanel: NSPanel {
     private let outline = OutlineView(frame: .zero)
     private var cache = CornerCache()
@@ -129,6 +147,40 @@ final class OutlinePanel: NSPanel {
         let color: CGColor
     }
     private var applied: Style?
+
+    // Keep a single transparent panel for the full travel of the edge. Only
+    // layer geometry changes per sample, without resizing an NSWindow, querying
+    // window corners, changing stacking order or restarting focus animations.
+    private var dividerCanvas: DividerCanvas?
+    var trackingDivider: Bool { dividerCanvas != nil }
+
+    func beginDivider(_ divider: TileDivider, id: UInt32, gap: CGFloat) {
+        guard let style = applied, let screen = NSScreen.screens.first,
+              let maximum = divider.maximumFrame(for: id),
+              let bounds = OutlineGeometry.bounds(maximum, screen: screen.frame, width: style.width, gap: gap)
+        else { return }
+        outline.cancelEntrance()
+        dividerCanvas = DividerCanvas(maximum: maximum, bounds: bounds)
+        setFrame(bounds, display: false)
+    }
+
+    func followDivider(_ observed: CGRect) {
+        guard let style = applied, let local = dividerCanvas?.sample(observed),
+              let canvas = dividerCanvas else { return }
+        outline.render(size: local.size, scale: style.scale, radii: style.radii, thickness: style.width,
+                       continuous: style.continuous, color: style.color, origin: local.origin,
+                       canvasHeight: canvas.bounds.height)
+    }
+
+    func finishDivider() {
+        guard let canvas = dividerCanvas, let style = applied else { return }
+        dividerCanvas = nil
+        guard let latest = canvas.latest else { return }
+        setFrame(latest, display: false)
+        outline.render(size: latest.size, scale: style.scale, radii: style.radii,
+                       thickness: style.width, continuous: style.continuous, color: style.color)
+        applied = nil
+    }
 
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
         frameRect

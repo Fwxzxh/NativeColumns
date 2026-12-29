@@ -75,9 +75,6 @@ final class MissionOutline {
         return read?(cid, id, &transform) == 0 && transform.a > 1.0001 && transform.d > 1.0001
     }
 
-    private typealias Bounds = @convention(c) (Int32, UInt32, UnsafeMutablePointer<CGRect>) -> Int32
-    private static let bounds = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "SLSGetWindowBounds")
-        .map { unsafeBitCast($0, to: Bounds.self) }
     private struct Target: Equatable {
         let id: UInt32
         let owner: pid_t
@@ -103,7 +100,6 @@ final class MissionOutline {
               let owner = NSWorkspace.shared.frontmostApplication?.processIdentifier,
               case .window(let id) = Window.focusReading(pid: owner) else { stop(); return }
         var visible = Set<UInt32>()
-        var destination = CGRect.zero
         for row in rows {
             guard row["kCGWindowLayer"] as? Int == 0,
                   let number = row["kCGWindowNumber"] as? UInt32,
@@ -113,7 +109,7 @@ final class MissionOutline {
             if number == id, row["kCGWindowOwnerPID"] as? pid_t != owner { continue }
             visible.insert(number)
         }
-        guard Self.bounds?(cid, id, &destination) == 0, !destination.isEmpty,
+        guard let destination = Window.serverBounds(id),
               destination.intersects(screen.frame),
               strip.showsFocusBorder(for: id, mode: .tiled, onScreen: visible) else {
             stop()

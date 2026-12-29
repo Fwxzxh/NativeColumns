@@ -42,6 +42,7 @@ final class Manager: NSObject, ApplicationRuntime {
     }
 
     func shutdown() {
+        dividers.stop()
         focusWatch.stop()
         scratchpad.shutdown()
         animation.cancel()
@@ -91,7 +92,10 @@ final class Manager: NSObject, ApplicationRuntime {
     private var spaceSync: DispatchWorkItem?
     private var spaceFocus = SpaceFocus()
     private var lastIDs: [UInt32] = []
-    private var lastSpace: UInt64?
+    private var lastSpace: UInt64? {
+        didSet { if lastSpace == nil { dividers.stop() } }
+    }
+    private let dividers = DividerController()
 
     private var activity: RuntimeActivity {
         RuntimeActivity(movingWindow: movingWindow, switchingSpace: spaceSync != nil,
@@ -105,6 +109,21 @@ final class Manager: NSObject, ApplicationRuntime {
         catch { throw .journal }
         guard registerKeys() else { throw .hotkeys }
         requestQuit = onQuit
+        dividers.enabled = { [weak self] in
+            guard let self else { return false }
+            return !animation.isRunning && !movingWindow && spaceSync == nil && !scratchpad.animating
+        }
+        dividers.updateOutline = { [weak self] divider in
+            self?.monitor.trackDivider(divider)
+        }
+        dividers.finishOutline = { [weak self] in self?.monitor.finishDivider() }
+        dividers.commit = { [weak self] desktop, divider, delta in
+            guard let self, lastSpace == desktop.id, desktop.isCurrent else { return }
+            layouts[desktop.id]?.resize(divider, by: delta, box: settings.gaps.box(desktop.area),
+                                        gap: settings.gaps.spacing)
+            discovery.cache.invalidate()
+            run(.tile)
+        }
         keyboard.replace = { [weak self] binding in
             guard let self else { throw AgentError.usage }
             try self.hotkeys.replace(binding)
@@ -580,7 +599,7 @@ final class Manager: NSObject, ApplicationRuntime {
             return
         }
         if command == nil {
-            if NSEvent.pressedMouseButtons != 0 { enqueue(after: 24); return }
+            if dividers.dragging || NSEvent.pressedMouseButtons != 0 { enqueue(after: 24); return }
             if animation.isRunning && Window.focusedID() == (animation.handoff?.source.id ?? lastIDs.first) {
                 // A second window may have opened or closed without moving the focus.
                 if discovery.cache.isEmpty { enqueue(after: 80) }
@@ -652,6 +671,7 @@ final class Manager: NSObject, ApplicationRuntime {
         }
         if (command == .tile || released) && windows.isEmpty && (!pending || retry >= ScanCoordinator.retryLimit) {
             monitor.tabs.clear()
+            dividers.stop()
             layouts[desktop.id] = Strip()
             diagramFrames[desktop.id] = nil
             lastIDs = []
@@ -734,6 +754,8 @@ final class Manager: NSObject, ApplicationRuntime {
         diagramFrames[desktop.id] = plan.frames
         snapshotWork.schedule(after: .milliseconds(800)) { [weak self] in self?.flushLayouts() }
         lastSpace = desktop.id
+        dividers.configure(plan.strip, desktop: desktop, box: settings.gaps.box(desktop.area),
+                           windows: commit.participants, frames: plan.frames)
         lastIDs = [plan.focus] + ids.filter { $0 != plan.focus }
         if !inventory.fromCache { observe(inventory.windows, floating: inventory.floating) }
         watchFocus(ids.count > 1 ? commit.selected : nil)

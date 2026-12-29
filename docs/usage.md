@@ -61,6 +61,12 @@ If minimum heights and margins prevent stacking, ⌥⇧← and ⌥⇧→ swap en
 
 The shortcuts match the local OmniWM settings with `moveWindowStacksIntoColumn` enabled. They also retain the [Niri](https://github.com/niri-wm/niri/blob/main/resources/default-config.kdl#L527-L531) alternative.
 
+## Resize tiled windows with the mouse
+
+Drag either window’s shared edge to resize two fully visible tiles. For an alternative grip, hover over the midpoint of the gap to reveal a small handle. A horizontal divider changes just the two adjoining rows. A vertical divider changes the width of both columns, including their rows and tabs. NativeColumns keeps the outer edges and the configured gap in place and saves the proportions when you release the mouse.
+
+The handle stops at the configured minimum size of either side. When dragging a native edge, macOS controls that window until mouse-up, when NativeColumns reconciles the final sizes. With a zero gap, use the native edges.
+
 ## Horizontal scrolling
 
 Each Space keeps its own scroll position. When focus changes, columns keep their widths. The view scrolls only far enough to show the entire active column. Partially visible columns keep their size. A single column fills the usable area.

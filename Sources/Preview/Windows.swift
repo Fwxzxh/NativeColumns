@@ -39,6 +39,23 @@ func attribute(_ element: AXUIElement, _ key: String) -> CFTypeRef? {
 
 @MainActor
 struct Window {
+    private typealias Bounds = @convention(c) (Int32, UInt32, UnsafeMutablePointer<CGRect>) -> Int32
+    private static let bounds = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "SLSGetWindowBounds")
+        .map { unsafeBitCast($0, to: Bounds.self) }
+
+    // Read the current window rectangle without an AX round trip to the app.
+    static func serverBounds(_ id: UInt32) -> CGRect? {
+        var rect = CGRect.zero
+        if let bounds {
+            guard bounds(cid, id, &rect) == 0, !rect.isEmpty else { return nil }
+            return rect
+        }
+        guard let row = (CGWindowListCopyWindowInfo(.optionIncludingWindow, id) as? [[String: Any]])?.first,
+              let dict = row["kCGWindowBounds"] as? NSDictionary,
+              let frame = CGRect(dictionaryRepresentation: dict), !frame.isEmpty else { return nil }
+        return frame
+    }
+
     static var gaps = Gaps()
     static var rules: [WindowRule] = []
     static var originalSize: ((UInt32, NSRunningApplication) -> CGSize?)?

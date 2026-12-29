@@ -22,6 +22,28 @@ final class FocusMonitor: NSObject {
     var layout: (UInt64) -> Strip? = { _ in nil }
     private var scrolling = false
 
+    // AX resize notifications arrive after the pointer sample. During a drag the
+    // divider owns the ring, so a delayed scan must not overwrite its geometry.
+    func trackDivider(_ divider: TileDivider) {
+        guard !scrolling, !overview.suspended, preferences.outline, border.isVisible,
+              let id = border.outlinedID, divider.before.contains(id) || divider.after.contains(id),
+              let frame = Window.serverBounds(id) else { return }
+        if !border.trackingDivider {
+            pending?.cancel()
+            border.beginDivider(divider, id: id, gap: CGFloat(preferences.borderGap))
+        }
+        border.followDivider(frame)
+    }
+
+    func finishDivider() {
+        guard border.trackingDivider else { return }
+        // The last in-flight write has drained. Use the observed frame until
+        // the normal focus scan takes over after layout reconciliation.
+        if let id = border.outlinedID, let frame = Window.serverBounds(id) { border.followDivider(frame) }
+        border.finishDivider()
+        schedule(after: 0)
+    }
+
     func setScrolling(_ moving: Bool) {
         scrolling = moving
         if moving {
@@ -301,6 +323,7 @@ final class FocusMonitor: NSObject {
     }
 
     @objc private func activated() {
+        border.finishDivider()
         controls.dismiss()
         border.orderOut(nil)
         schedule()
@@ -318,7 +341,7 @@ final class FocusMonitor: NSObject {
     }
 
     func schedule(after delay: Double = 0.025) {
-        guard !scrolling else { return }
+        guard !scrolling, !border.trackingDivider else { return }
         pending?.cancel()
         let work = DispatchWorkItem { [weak self] in self?.refresh() }
         pending = work
@@ -390,7 +413,7 @@ final class FocusMonitor: NSObject {
     var scratchpadAnimating: () -> Bool = { false }
 
     private func refresh() {
-        guard !scrolling else { return }
+        guard !scrolling, !border.trackingDivider else { return }
         if scratchpadAnimating() {
             schedule(after: 0.032)
             return
