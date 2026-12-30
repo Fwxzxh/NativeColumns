@@ -83,14 +83,19 @@ struct TraceReply: Codable {
     }
 
     func perform(_ window: Window, _ operation: String, _ reason: String, action: () -> Bool) {
-        let bundle = window.app.bundleIdentifier?.lowercased()
-        let manual = request != nil && request?.bundle == bundle && CACurrentMediaTime() < deadline
-        let automatic = managerRunning && bundle == WindowRules.ardia && PasskeyCapture.shared.enabled
-        guard manual || automatic else { _ = action(); return }
         let start = CACurrentMediaTime()
-        let ok = action()
-        let event = TraceReply.Event(time: start, end: CACurrentMediaTime(), window: window.id,
-                                     operation: operation, reason: reason, success: ok)
+        let success = action()
+        completed(window, operation, reason, start: start, end: CACurrentMediaTime(), success: success)
+    }
+
+    func completed(_ window: Window, _ operation: String, _ reason: String,
+                   start: Double, end: Double, success: Bool) {
+        let bundle = window.app.bundleIdentifier?.lowercased()
+        let manual = request != nil && request?.bundle == bundle && end < deadline
+        let automatic = managerRunning && bundle == WindowRules.ardia && PasskeyCapture.shared.enabled
+        guard manual || automatic else { return }
+        let event = TraceReply.Event(time: start, end: end, window: window.id,
+                                     operation: operation, reason: reason, success: success)
         if manual { append(event) }
         if automatic { PasskeyCapture.shared.record(event) }
     }

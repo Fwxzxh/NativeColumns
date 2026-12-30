@@ -1,4 +1,4 @@
-// One clock per destination. A new destination on a live display link starts unarmed.
+// One clock per destination, including redirects that reuse the display link.
 struct SlideClock {
     private var pending: (event: Double, interval: Double)?
     private var origin: Double?

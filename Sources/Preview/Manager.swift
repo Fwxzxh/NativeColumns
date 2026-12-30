@@ -21,7 +21,7 @@ final class Manager: NSObject, ApplicationRuntime {
     private var watchingKeys: Timer?
     private let focusWatch = FocusWatch()
     private let animation = ScrollAnimation()
-    private var steps = NavigationSteps()
+    private let arrowFocus = ArrowFocus()
     private let discovery = WindowDiscovery<Window>()
     private let focusScheduler = FocusScheduler()
     private var diagramFrames: [UInt64:[UInt32:CGRect]] = [:]
@@ -42,6 +42,7 @@ final class Manager: NSObject, ApplicationRuntime {
     }
 
     func shutdown() {
+        arrowFocus.cancel()
         dividers.stop()
         focusWatch.stop()
         scratchpad.shutdown()
@@ -226,6 +227,7 @@ final class Manager: NSObject, ApplicationRuntime {
             guard let self else { throw AgentError.changed }
             return try self.applyAction(action)
         }
+        PasskeyCapture.shared.navigating = { [weak self] in self?.animation.navigation != nil }
         PasskeyCapture.shared.start()
         monitor.scratchpadAnimating = { [weak self] in self?.scratchpad.animating == true }
         monitor.start()
@@ -266,30 +268,10 @@ final class Manager: NSObject, ApplicationRuntime {
     }
 
     private func arrow(_ command: Command, event: Double, received: Double) {
-        if animation.onArrival != nil, let space = lastSpace, let strip = layouts[space] {
-            steps.append(command, event: event, space: space, strip: strip)
-            return
-        }
-        steps = NavigationSteps()
-        performArrow(command, event: event, received: received)
-    }
-
-    private func performArrow(_ command: Command, event: Double, received: Double,
-                              step: NavigationSteps.Step? = nil) {
-        run(command, eventTime: event, step: step)
+        guard spaceSync == nil, !movingWindow, !dividers.dragging else { return }
+        run(command, eventTime: event)
         Performance.shared.record(event: event, received: received)
         animation.startFirstFrame(for: event)
-    }
-
-    private func continueNavigation() {
-        // A visible neighbor can take focus without starting another slide.
-        while let space = lastSpace, let step = steps.next(space: space, focus: layouts[space]?.current) {
-            guard spaceSync == nil, !movingWindow, Self.noClick(since: step.event) else { break }
-            performArrow(step.command, event: step.event, received: ProcessInfo.processInfo.systemUptime, step: step)
-            if animation.isRunning { return }
-            guard layouts[space]?.current == step.to else { break }
-        }
-        steps = NavigationSteps()
     }
 
     private func register(_ bindings: [Shortcut]) -> Bool {
@@ -304,7 +286,10 @@ final class Manager: NSObject, ApplicationRuntime {
     }
 
     func navigation(_ enabled: Bool, refresh: Bool = false) {
-        if !enabled { animation.onArrival = nil }
+        if !enabled {
+            arrowFocus.cancel()
+            animation.navigation = nil
+        }
         guard let failed = hotkeys.updateNavigation(enabled, refresh: refresh, reserved: keyboard.system.reserved,
                                                     resolve: { keyboard.resolved($0) }) else { return }
         if enabled { publishConflicts(failed, for: Shortcut.navigation) }
@@ -326,6 +311,7 @@ final class Manager: NSObject, ApplicationRuntime {
     var registeredCount: Int { hotkeys.count }
 
     private func syncNavigation() {
+        arrowFocus.cancel()
         discovery.cache.invalidate()
         lastSpace = nil
         let spaces = SpaceInfo.list()
@@ -364,6 +350,7 @@ final class Manager: NSObject, ApplicationRuntime {
     }
 
     @objc private func spaceChanged(_ notification: Notification) {
+        arrowFocus.cancel()
         scratchpad.refreshShade()
         spaceGeneration &+= 1
         let generation = spaceGeneration
@@ -491,6 +478,7 @@ final class Manager: NSObject, ApplicationRuntime {
     }
 
     @objc private func schedule() {
+        animation.invalidateValidation()
         discovery.cache.invalidate()
         enqueue(after: 65)
     }
@@ -519,6 +507,7 @@ final class Manager: NSObject, ApplicationRuntime {
             if monitor.tabs.titleChanged(owner: owner, element: element) { monitor.schedule() }
             if Window.rules.contains(where: { $0.scope == .title }) { schedule() }
         case .created:
+            animation.invalidateValidation()
             discovery.cache.invalidate()
             enqueue(after: 0)
         case .visibilityChanged:
@@ -555,7 +544,7 @@ final class Manager: NSObject, ApplicationRuntime {
         _ = save()
     }
 
-    private func run(_ command: Command?, retry: Int = 0, eventTime: Double? = nil, step: NavigationSteps.Step? = nil,
+    private func run(_ command: Command?, retry: Int = 0, eventTime: Double? = nil,
                      fading: UInt32? = nil, floatingTarget: SavedWindow? = nil) {
         // AX discovery competes with the display link on activation. Defer
         // routine reconciliation only, never keyboard commands or close recovery.
@@ -563,7 +552,10 @@ final class Manager: NSObject, ApplicationRuntime {
             enqueue(after: 32)
             return
         }
-        if command != nil && eventTime == nil { animation.onArrival = nil }
+        if command != nil && eventTime == nil {
+            arrowFocus.cancel()
+            animation.navigation = nil
+        }
         if let command, let request = Scratchpad.request(for: command) {
             do { _ = try ActionPort.scratchpad?(request, nil) } catch { NSSound.beep() }
             return
@@ -581,7 +573,6 @@ final class Manager: NSObject, ApplicationRuntime {
             if command != nil { NSSound.beep() }
             return
         }
-        if let step, step.space != desktop.id { return }
         if command == .toggleLayout {
             run(layouts[desktop.id] == nil ? .tile : .restore)
             return
@@ -690,7 +681,6 @@ final class Manager: NSObject, ApplicationRuntime {
         let ids = windows.map(\.id)
         guard !ids.isEmpty else { navigation(false); return }
         let focused = stats.measure(.focusRead, enabled: arrow) { Window.focusedID() }
-        if let step, focused != step.from { return }
         let returning = layouts[desktop.id] == nil
         let previous = !returning && lastSpace == desktop.id ? lastIDs : nil
         guard let selection = FocusSelection(space: desktop.id, command: command, focused: focused, ids: ids,
@@ -710,13 +700,24 @@ final class Manager: NSObject, ApplicationRuntime {
                 animation.handoff = nil
             }
         }
+        var expected: UInt32?
+        if arrow, let flight = animation.navigation, let actual = selection.managed,
+           var strip = layouts[desktop.id],
+           let anchor = flight.anchor(focused: actual, space: desktop.id, current: strip.current,
+                                      live: { record in windows.contains { $0.record.matches(record) } },
+                                      noClick: Self.noClick(since: flight.began)),
+           let command {
+            guard let next = strip.navigate(command, from: anchor) else { return }
+            front = anchor
+            expected = next
+        }
         if !returning { navigation(eligible && ids.count > 1) }
         if command == nil {
             if lastSpace == desktop.id && ids == lastIDs && lastIDs.first == front { return }
         }
         let planner = LayoutPlanner(space: desktop.id, area: desktop.area, gaps: settings.gaps,
                                     layout: layouts[desktop.id], journal: journal)
-        let plan = planner.plan(command: command, from: front, expected: step?.to,
+        let plan = planner.plan(command: command, from: front, expected: expected,
                                 newArrival: reflow && eligible && !lastIDs.contains(front),
                                 cachedFrames: discovery.cache.frames, live: windows.map(\.record),
                                 initialWidths: Dictionary(uniqueKeysWithValues: windows.compactMap { window in
@@ -773,11 +774,15 @@ final class Manager: NSObject, ApplicationRuntime {
         let travel = plan.travel
         let animate = command != .tile && (reflow || travel != 0 || animation.isRunning)
         let config = monitor.preferences
+        let redirecting = arrow && animation.navigation != nil
+        arrowFocus.cancel()
         animation.apply(participants, frames: plan.frames, desktop: desktop, travel: travel, reflow: reflow, arrivals: arrivals,
                         opening: plan.opening, style: animate ? config.motionStyle : .instant, speed: config.motionSpeed, mode: config.writeMode,
                         eventTime: eventTime)
-        if arrow, animation.isRunning {
-            animation.onArrival = { [weak self] in self?.continueNavigation() }
+        if let eventTime, animation.isRunning, let actual = selection.managed,
+           let source = participants.first(where: { $0.id == actual }) {
+            animation.navigation = NavigationFlight(source: source.record, destination: selected.record,
+                                                    began: eventTime)
         }
         if animation.isRunning, !reflow {
             stats.measure(.menuUpdate, enabled: arrow) { monitor.scrollMenu(desktop, focus: focus) }
@@ -814,9 +819,22 @@ final class Manager: NSObject, ApplicationRuntime {
         }
         if command == nil && ids.first == focus { return }
         guard animation.handoff == nil else { return }
+        let reason = command.map { String(describing: $0) } ?? "reconcile"
+        if let eventTime, animation.isRunning {
+            // Yield to the immediate first position write before starting activation.
+            arrowFocus.submit(selected, activate: focus != actual || redirecting, reason: reason) { [weak self] in
+                guard let self, !movingWindow, spaceSync == nil, lastSpace == desktop.id,
+                      layouts[desktop.id]?.current == focus, Self.noClick(since: eventTime),
+                      desktop.isCurrent, desktop.contains(focus),
+                      !selected.app.isTerminated, !selected.app.isHidden else { return false }
+                return true
+            } willActivate: { [weak self] in
+                self?.focusScheduler.expect(focus, now: ProcessInfo.processInfo.systemUptime)
+            }
+            return
+        }
         stats.measure(.focusApply, enabled: arrow) {
-            raise(selected, activate: command != nil && focus != actual, reason: command.map { String(describing: $0) } ?? "reconcile",
-                  arrow: arrow)
+            raise(selected, activate: command != nil && focus != actual, reason: reason, arrow: arrow)
         }
     }
 
@@ -882,7 +900,8 @@ final class Manager: NSObject, ApplicationRuntime {
     }
 
     private func activateWindow(_ selected: Window, reason: String) {
-        animation.onArrival = nil
+        arrowFocus.cancel()
+        animation.navigation = nil
         animation.handoff = nil
         focusScheduler.cancelChange()
         applyFocus(selected, activate: true, reason: reason)

@@ -32,6 +32,7 @@ struct AutoReport: Codable {
         super.init()
     }
 
+    var navigating: () -> Bool = { false }
     private var observers = [pid_t: AXObserver]()
     private var recent = [TraceReply.Event]()
     private var captures = [AutoReport.Capture]()
@@ -54,6 +55,10 @@ struct AutoReport: Codable {
     @objc private func changed(_ notification: Notification) {
         guard enabled, let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
               app.bundleIdentifier?.lowercased() == WindowRules.ardia else { return }
+        // Returning to an observed browser is not a window opening. Its AX
+        // creation observer still handles new panels during keyboard slides.
+        if notification.name == NSWorkspace.didActivateApplicationNotification,
+           observers[app.processIdentifier] != nil, navigating() { return }
         refresh()
     }
 

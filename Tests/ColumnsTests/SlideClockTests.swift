@@ -2,7 +2,7 @@ import Testing
 @testable import Preview
 
 @Test func firstFrameUsesOneDisplayIntervalAndKeepsTheOrigin() throws {
-    for rate in [60, 120] {
+    for rate in [60, 120, 165] {
         var clock = SlideClock()
         clock.arm(event: 1, framesPerSecond: rate)
         #expect(clock.start(event: 0, now: 2, duration: 0.25) == nil)
@@ -17,7 +17,7 @@ import Testing
     }
 }
 
-@Test func retargetAndLateStartUseDisplayTimestamp() {
+@Test func unarmedAndLateStartUseDisplayTimestamp() {
     var clock = SlideClock()
     #expect(clock.start(event: 1, now: 2, duration: 0.25) == nil)
     #expect(clock.sample(timestamp: 2, target: 2.125) == 0.125)
@@ -48,7 +48,7 @@ import Testing
 }
 
 @Test func bridgeAdvancesOnceWithoutReplacingTheFirstDisplayCallback() {
-    for rate in [60, 120] {
+    for rate in [60, 120, 165] {
         let interval = 1 / Double(rate)
         var clock = SlideClock()
         clock.arm(event: 1, framesPerSecond: rate)

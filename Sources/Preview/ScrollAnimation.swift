@@ -26,6 +26,16 @@ final class ScrollAnimation: NSObject {
     private var pacing = AdaptiveMotion()
     private var intervalMs = 0.0
     private var budget = FrameBudget()
+    private var validation = SlideValidation()
+
+    func invalidateValidation() { validation = SlideValidation() }
+
+    private func valid(_ window: Window, on desktop: Desktop) -> Bool {
+        let final = progress >= 1
+        return validation.permits(window.id, now: CACurrentMediaTime(), final: final) {
+            desktop.contains(window.id) && !window.app.isTerminated
+        }
+    }
     struct Handoff {
         let source: SavedWindow
         let destination: Window
@@ -57,19 +67,22 @@ final class ScrollAnimation: NSObject {
         onHandoffCancelled?()
     }
 
-    var onArrival: (() -> Void)?
+    var navigation: NavigationFlight?
     var onHandoffCancelled: (() -> Void)?
     var onHandoff: ((Handoff) -> Void)?
     var stateChanged: ((Bool) -> Void)?
     var isRunning: Bool { link != nil }
 
+    nonisolated static func refreshRange(_ fps: Int) -> CAFrameRateRange? {
+        guard fps > 60 else { return nil }
+        return CAFrameRateRange(minimum: 60, maximum: Float(fps), preferred: Float(fps))
+    }
+
     private func finish() {
-        let arrival = onArrival
         let pending = handoff
         Performance.shared.finish()
         cancel()
         if let pending { onHandoff?(pending) }
-        arrival?()
     }
 
     // Only an interruption must fence outstanding writes before another layout
@@ -79,7 +92,7 @@ final class ScrollAnimation: NSObject {
     }
 
     func cancel() {
-        onArrival = nil
+        navigation = nil
         bridgeWork.cancel()
         drain()
         handoff = nil
@@ -98,7 +111,7 @@ final class ScrollAnimation: NSObject {
     func apply(_ windows: [Window], frames: [UInt32: CGRect], desktop: Desktop,
                travel: CGFloat, reflow: Bool, arrivals: Set<UInt32>,
                opening: UInt32?, style: MotionStyle, speed: Double, mode: WriteMode, eventTime: Double?) {
-        onArrival = nil
+        navigation = nil
         bridgeWork.cancel()
         drain()
         // A replacement animation owns its own focus destination.
@@ -116,6 +129,7 @@ final class ScrollAnimation: NSObject {
             clock = SlideClock()
             progress = 0
         } else if isRunning { cancel() }
+        invalidateValidation()
         budget = FrameBudget()
         var immediateWrite = false
         let screen = NSScreen.screens.first
@@ -178,12 +192,16 @@ final class ScrollAnimation: NSObject {
         EnhancedUI.shared.update(Set(slides.map { $0.window.app }))
         if !reuse {
             let display = screen.displayLink(target: self, selector: #selector(tick(_:)))
+            if let range = Self.refreshRange(screen.maximumFramesPerSecond) {
+                display.preferredFrameRateRange = range
+            }
             link = display
             stateChanged?(true)
             display.add(to: .main, forMode: .common)
-            if let eventTime, self.mode == .async {
-                clock.arm(event: eventTime, framesPerSecond: screen.maximumFramesPerSecond)
-            }
+        }
+        // Retargets reuse the display link but have a fresh clock and first write.
+        if let eventTime, self.mode == .async {
+            clock.arm(event: eventTime, framesPerSecond: screen.maximumFramesPerSecond)
         }
         if let eventTime {
             Performance.shared.firstFrame.ready(event: eventTime, reused: reuse, at: CACurrentMediaTime())
@@ -271,7 +289,7 @@ final class ScrollAnimation: NSObject {
             let applied: Bool
             if slide.resize != nil {
                 applied = slide.window.place(frame, on: desktop, from: slide.last)
-            } else if desktop.contains(slide.window.id), !slide.window.app.isTerminated,
+            } else if valid(slide.window, on: desktop),
                       let value = AXValueCreate(.cgPoint, &point) {
                 applied = slide.window.writeGeometry(kAXPositionAttribute, value) == .success
             } else { applied = false }
@@ -331,7 +349,7 @@ extension ScrollAnimation {
                 }
                 continue
             }
-            guard desktop.contains(window.id), !window.app.isTerminated else {
+            guard valid(window, on: desktop) else {
                 return settle(desktop)
             }
             jobs.append(PositionJob(pid: window.record.pid, index: i, progress: progress, frame: frame,

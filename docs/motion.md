@@ -10,7 +10,7 @@ When an arrow key moves columns from Mail to another app, Mail keeps keyboard fo
 
 For ⌥← and ⌥→, NativeColumns reuses Accessibility references and the row layout for up to 1.5 seconds. It checks current frames, process identity, and Space membership. Changes to displays, permissions, or windows invalidate the cache. If a row is missing, NativeColumns recalculates the layout.
 
-When the direction changes, the animation keeps the same display link. If an intermediate frame is late, the animation can skip it.
+Each horizontal arrow immediately redirects the active slide from its current position. Repeated presses do not wait for earlier animations to finish. The same display link stays active and requests the screen’s maximum refresh rate on displays above 60 Hz. macOS determines the actual rate. If an intermediate frame is late, the animation can skip it.
 
 After 1.2 seconds without horizontal arrow input, the app replaces the local summary in `~/Library/Caches/NativeColumns-navigation.json`. It sends no data and stores no titles, window IDs, or key sequences. Times in milliseconds summarize the last 256 samples of each type from the current process. Counters accumulate from app launch.
 
@@ -19,6 +19,10 @@ After 1.2 seconds without horizontal arrow input, the app replaces the local sum
 - `firstPositionWriteMs` measures the interval from the event to the first position write that Accessibility acknowledges. It does not measure physical pixel presentation. Focus changes without window movement produce no sample.
 - `finishedMs` covers completed transitions with movement. `retargets` counts redirected transitions.
 - `cacheHits` counts cache reuse. `arrowScans` counts full scans. `focusConfirmations` counts focus confirmations. `skippedFrames` counts frames skipped because of overload.
+
+During animated keyboard navigation, NativeColumns starts the slide before activating the destination. Application activation and Accessibility focus writes run on a separate serial queue. The `focusActivate` metric measures the activation call. A new destination cancels pending writes. An already running system call can still finish. Mail retains its end-of-slide handoff.
+
+The slide checks the active Space every frame. It reuses successful membership and process checks for up to 33 ms per window, invalidates them on window changes and redirection, and checks again before a final move. For asynchronous focus, `focusApply` measures elapsed time including waits and can overlap motion. The shortcut handler does not wait for those writes.
 
 ## Motion telemetry
 

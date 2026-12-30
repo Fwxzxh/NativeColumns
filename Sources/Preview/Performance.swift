@@ -6,7 +6,7 @@ import Columns
 final class Performance {
     static let shared = Performance()
     enum Stage: String, CaseIterable {
-        case focusMain, focusWrite, focusRaise
+        case focusActivate, focusMain, focusWrite, focusRaise
         case menuUpdate
         case drain, cacheRefresh, scan, focusRead, focusApply, tabPreparation, tabTitleRead
     }
@@ -19,8 +19,12 @@ final class Performance {
         guard enabled else { return operation() }
         let start = CACurrentMediaTime()
         let result = operation()
-        stages[stage, default: LatencyStats()].append(CACurrentMediaTime() - start)
+        recordStage(stage, seconds: CACurrentMediaTime() - start)
         return result
+    }
+
+    func recordStage(_ stage: Stage, seconds: Double) {
+        stages[stage, default: LatencyStats()].append(seconds)
     }
 
     var stageSummary: [String: [String: Double]] {
