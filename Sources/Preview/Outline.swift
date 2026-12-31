@@ -45,6 +45,21 @@ final class OutlineView: NSView {
         artwork.add(fade, forKey: "landing")
     }
 
+    // A Space change moves the window itself. Keep its stroke geometry and
+    // color fixed, and fade the entire outline as one surface.
+    func fadeBetweenSpaces(leaving: Bool, speed: Double) {
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = leaving ? (artwork.presentation()?.opacity ?? artwork.opacity) : 0
+        fade.toValue = leaving ? 0 : 1
+        fade.duration = (leaving ? 0.09 : 0.16) / min(1.5, max(0.5, speed))
+        fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        fade.isRemovedOnCompletion = !leaving
+        fade.fillMode = .forwards
+        artwork.add(fade, forKey: "spaceFade")
+    }
+
+    func cancelSpaceFade() { artwork.removeAnimation(forKey: "spaceFade") }
+
     func cancelEntrance() {
         for ring in rings { ring.removeAnimation(forKey: "focusEntrance") }
     }
@@ -205,6 +220,13 @@ final class OutlinePanel: NSPanel {
 
     private(set) var outlinedID: UInt32?
     private var trackingBounds: CGRect?
+    private var departing = false
+
+    func fadeOutForSpaceChange(speed: Double) {
+        guard isVisible, !departing else { return }
+        departing = true
+        outline.fadeBetweenSpaces(leaving: true, speed: speed)
+    }
 
     func track(_ rect: CGRect, destination: CGRect, opacity: CGFloat, id: UInt32,
                owner: pid_t, preferences: Preferences, entering: Bool) {
@@ -221,7 +243,7 @@ final class OutlinePanel: NSPanel {
     }
 
     func draw(_ rect: CGRect, id: UInt32, owner: pid_t, windowAbove: UInt32?, preferences: Preferences,
-              restoring: Bool = false, tracking: Bool = false) {
+              restoring: Bool = false, tracking: Bool = false, spaceArrival: Bool = false) {
         let width = CGFloat(preferences.thickness)
         let gap = CGFloat(preferences.borderGap)
         guard let screen = NSScreen.screens.first, preferences.outline,
@@ -256,8 +278,17 @@ final class OutlinePanel: NSPanel {
                            thickness: width, continuous: style.continuous, color: style.color)
             applied = style
         }
+        if departing || effect != nil || reduced || preferences.motionStyle == .instant {
+            outline.cancelSpaceFade()
+            departing = false
+        }
         if let effect {
-            outline.animate(effect, style: preferences.motionStyle, accent: preferences.accent.color)
+            if spaceArrival {
+                outline.cancelEntrance()
+                outline.fadeBetweenSpaces(leaving: false, speed: preferences.motionSpeed)
+            } else {
+                outline.animate(effect, style: preferences.motionStyle, accent: preferences.accent.color)
+            }
         }
         if tracking {
             trackingBounds = CGRect(origin: CGPoint(x: padding, y: padding), size: bounds.size)
@@ -269,5 +300,31 @@ final class OutlinePanel: NSPanel {
         if !isVisible || windowAbove != UInt32(exactly: windowNumber) {
             order(.above, relativeTo: Int(id))
         }
+    }
+}
+
+// Consume an arrival only on a drawable window. An empty or floating Space
+// must not change the animation of an unrelated focus event much later.
+struct SpaceOutline {
+    enum Phase { case waiting, arrival, normal }
+    private var waiting = false
+    private var deadline: CFTimeInterval?
+
+    mutating func begin() {
+        waiting = true
+        deadline = nil
+    }
+
+    mutating func ready(at time: CFTimeInterval) {
+        guard waiting else { return }
+        waiting = false
+        deadline = time + 0.6
+    }
+
+    mutating func draw(at time: CFTimeInterval) -> Phase {
+        if waiting { return .waiting }
+        guard let deadline else { return .normal }
+        self.deadline = nil
+        return time <= deadline ? .arrival : .normal
     }
 }

@@ -4,13 +4,14 @@ public enum Arrangement: Codable, Sendable {
     case group(UInt32, UInt32, tabs: Bool)
     case split(UInt32, left: Bool)
     case swap(UInt32, UInt32)
+    case exchangeWindows(UInt32, UInt32)
     case pair(UInt32, UInt32, width: Int)
     case width(UInt32, percent: Int)
     case balance
 
     public var ids: [UInt32] {
         switch self {
-        case let .group(a,b,_), let .swap(a,b), let .pair(a,b,_): [a,b]
+        case let .group(a,b,_), let .swap(a,b), let .exchangeWindows(a,b), let .pair(a,b,_): [a,b]
         case let .width(a,_), let .split(a,_): [a]
         case .balance: []
         }
@@ -63,6 +64,20 @@ extension Strip {
             guard copy.columns[i].ids.count > 1 else { return nil }
             extract(id)
             copy.columns.insert(Column(id), at: left ? i : i + 1)
+        case let .exchangeWindows(a, b):
+            let i = column(a), j = column(b)
+            guard let rowA = copy.columns[i].ids.firstIndex(of: a),
+                  let rowB = copy.columns[j].ids.firstIndex(of: b) else { return nil }
+            copy.columns[i].ids[rowA] = b
+            copy.columns[j].ids[rowB] = a
+            if i != j {
+                if copy.columns[i].selected == a { copy.columns[i].selected = b }
+                if copy.columns[j].selected == b { copy.columns[j].selected = a }
+                for index in [i, j] {
+                    let group = copy.columns[index]
+                    guard fits(group.ids, tabs: group.showsTabs) else { return nil }
+                }
+            }
         case let .swap(a,b):
             let i = column(a), j = column(b)
             guard i != j else { return nil }

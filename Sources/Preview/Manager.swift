@@ -152,7 +152,22 @@ final class Manager: NSObject, ApplicationRuntime {
         animation.stateChanged = { [weak self] moving in self?.monitor.setScrolling(moving) }
         monitor.frames = { [weak self] space in self?.diagramFrames[space] ?? [:] }
         monitor.quickCommand = { [weak self] command in self?.run(command) }
-        monitor.jump = { [weak self] item in self?.focusFromMenu(item) }
+        monitor.menuEdit = { [weak self] request in
+            guard let self else { return }
+            // Mission Control on macOS 27 can only drag the foreground window.
+            if #available(macOS 27, *), case let .move(id, _) = request.operation,
+               Window.focusedID() != id {
+                _ = try applyAction(WindowAction(space: request.space, current: true,
+                                                operation: .focus(id), targets: request.targets))
+                for _ in 0..<15 {
+                    try await Task.sleep(for: .milliseconds(40))
+                    guard Desktop.currentID() == request.space else { throw AgentError.changed }
+                    if Window.focusedID() == id && !animation.isRunning { break }
+                }
+                guard Window.focusedID() == id, !animation.isRunning else { throw AgentError.windowChanged }
+            }
+            _ = try applyAction(request)
+        }
         monitor.tabs.choose = { [weak self] item in
             guard let self, self.spaceSync == nil,
                   self.layouts[item.space]?.tabGroups.contains(where: { $0.ids.contains(item.id) }) == true,
@@ -373,6 +388,7 @@ final class Manager: NSObject, ApplicationRuntime {
             self.spaceSync = nil
             let destination = Desktop.currentID()
             self.syncNavigation()
+            if generation == self.spaceGeneration { self.monitor.spaceLayoutReady() }
             if entering, let destination, generation == self.spaceGeneration, Desktop.currentID() == destination {
                 self.checkReturnFocus(destination, began: began)
             }

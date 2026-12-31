@@ -98,6 +98,16 @@ final class FocusMonitor: NSObject {
     private var landing: DispatchWorkItem?
     private var confirmation: DispatchWorkItem?
     private var predictedOrigin: UInt64?
+    private var spaceOutline = SpaceOutline()
+
+    private var animateSpaceOutline: Bool {
+        preferences.animateOutline && preferences.motionStyle != .instant
+            && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    }
+
+    func spaceLayoutReady() {
+        spaceOutline.ready(at: CACurrentMediaTime())
+    }
 
     func anticipateMenu(_ number: Int, deadline: CFTimeInterval) {
         guard preferences.trusted, glyphSpace != nil else { return }
@@ -110,6 +120,9 @@ final class FocusMonitor: NSObject {
                   target.id != origin.id, target.id != self.glyphSpace?.id,
                   let desktop = Desktop.onSingleScreen(id: target.id) else { return }
             self.predictedOrigin = origin.id
+            if self.animateSpaceOutline {
+                self.border.fadeOutForSpaceChange(speed: self.preferences.motionSpeed)
+            }
             self.confirmation?.cancel()
             let check = DispatchWorkItem { [weak self] in
                 guard let self else { return }
@@ -199,7 +212,6 @@ final class FocusMonitor: NSObject {
         let next = MenuGlyph(diagram: diagram, focus: selection, trusted: trusted,
                              available: desktop != nil, compact: preferences.compactBar, floatingMap: map)
         if next != glyph || glyphSpace?.id != current?.id || menuAnimator.title != number {
-            if controls.isVisible { controls.dismiss() }
             let same = glyph?.diagram.map { old in next.diagram.map { old.sameLayout(as: $0) } ?? false }
                 ?? (next.diagram == nil)
             let timing = preferences.menuTiming
@@ -216,7 +228,7 @@ final class FocusMonitor: NSObject {
 
     var frames: (UInt64) -> [UInt32:CGRect] = { _ in [:] }
     var quickCommand: ((Command) -> Void)?
-    var jump: ((SavedWindow) -> Void)?
+    var menuEdit: ((WindowAction) async throws -> Void)?
 
     @objc private func menuClick(_ sender: NSStatusBarButton) {
         let event = NSApp.currentEvent
@@ -231,37 +243,83 @@ final class FocusMonitor: NSObject {
         }
         if controls.isVisible { controls.dismiss(); return }
         refresh()
+        presentControls(sender)
+    }
+
+    private func presentControls(_ sender: NSStatusBarButton, message: String? = nil) {
         let desktop = Desktop.current()
         let trusted = AXIsProcessTrusted()
-        let windows = trusted ? desktop.map { Window.scan($0) } ?? [] : []
+        var floating: [Window] = []
+        let windows = trusted ? desktop.map { Window.scan($0, onFloating: { floating.append($0) }) } ?? [] : []
         let focus = trusted ? Window.focusedID() : nil
-        let items = windows.map { MenuWindow(record:$0.record, name:$0.app.localizedName ?? "Ventana", icon:$0.app.icon) }
-        let live = Set(items.map(\.id))
-        let map = desktop.flatMap { desk -> Diagram? in
-            guard var strip = layout(desk.id) else { return nil }
-            strip.update(windows:strip.order.filter(live.contains), focused:focus)
-            return strip.diagram(frames:frames(desk.id), viewport:preferences.config.gaps.box(desk.area))
+        let spaces = SpaceInfo.list()
+        guard desktop?.id == spaces.first(where: \.current)?.id else { return }
+        let items = (windows + floating).map { window in
+            MenuWindow(record: window.record, name: window.app.localizedName ?? "Ventana",
+                       icon: window.app.icon, title: attribute(window.ax, kAXTitleAttribute) as? String,
+                       detached: exception(window.record.space, window.id))
         }
-        let number = SpaceInfo.list().first(where: { $0.current })?.number
-        let view = ControlView(keyboard: preferences.keyboard, number:number, trusted:trusted, available:desktop != nil,
-                               diagram:map, windows:items, focus:focus,
+        let live = Set(items.map(\.id))
+        var strip = desktop.flatMap { layout($0.id) }
+        if let order = strip?.order { strip?.update(windows: order.filter(live.contains), focused: focus) }
+        let map = desktop.flatMap { desk in
+            strip?.diagram(frames: frames(desk.id), viewport: preferences.config.gaps.box(desk.area))
+        }
+        let occupied = Set(spaces.filter { space in
+            if space.current { return !items.isEmpty }
+            return layout(space.id)?.order.isEmpty == false || menuSnapshot(space.id)?.lastFocused != nil
+                || floatingMaps[space.id]?.windows.isEmpty == false
+        }.map(\.id))
+        let view = ControlView(keyboard: preferences.keyboard, spaces: spaces, occupied: occupied,
+                               trusted: trusted, available: desktop != nil, diagram: map,
+                               columns: strip?.columnInfo ?? [], windows: items, focus: focus,
                                motionWarnings: EnhancedUI.shared.warnings(windows, diagram: map),
-                               accent:Color(nsColor:preferences.accent.color)) {
-            [weak self] action in
-            guard let self else { return }
-            self.controls.dismiss()
+                               message: message, accent: Color(nsColor: preferences.accent.color)) {
+            [weak self, weak sender] action in
+            guard let self, let sender else { return }
             switch action {
             case .settings: self.show()
-            case .focus(let item): self.jump?(item)
+            case .visit(let target):
+                self.controls.visit(target) { [weak self, weak sender] reason in
+                    guard let self, let sender, desktop?.isCurrent == true else { return }
+                    self.presentControls(sender, message: reason)
+                }
             case .command(let command):
+                let refreshPanel = command == .toggleFloating || command == .fullWidth
+                if !refreshPanel { self.controls.dismiss() }
                 if command != .quit && command != .navigator {
-                    guard let desktop, Desktop.currentID() == desktop.id,
+                    guard let desktop, desktop.isCurrent,
                           command == .toggleLayout || Window.focusedID() == focus else { NSSound.beep(); return }
                 }
                 self.quickCommand?(command)
+                if refreshPanel && self.controls.isVisible { self.presentControls(sender) }
+            case .edit(let operation):
+                guard let desktop, desktop.isCurrent else { self.refreshControls(); return }
+                let request = WindowAction(space: desktop.id, current: true, operation: operation,
+                                           targets: items.filter { operation.ids.contains($0.id) }.map(\.record))
+                let keepOpen: Bool
+                switch operation {
+                case .move, .focus: keepOpen = false
+                case .floating, .arrange: keepOpen = true
+                }
+                if !keepOpen { self.controls.dismiss() }
+                Task { @MainActor [weak self, weak sender] in
+                    guard let self, let sender, desktop.isCurrent else { return }
+                    do {
+                        try await self.menuEdit?(request)
+                        if keepOpen && self.controls.isVisible && desktop.isCurrent {
+                            self.presentControls(sender)
+                        }
+                    } catch {
+                        guard desktop.isCurrent else { return }
+                        let reason = (error as? AgentError)?.message ?? "No se pudo completar la acción."
+                        self.presentControls(sender, message: reason)
+                    }
+                }
             }
         }
-        controls.present(view,from:sender)
+        guard desktop?.id == Desktop.currentID() else { return }
+        controls.present(view, from: sender)
     }
 
     @objc func togglePanel() {
@@ -321,20 +379,27 @@ final class FocusMonitor: NSObject {
         }
     }
 
+    private func refreshControls() {
+        controls.refreshAfterSwitch { [weak self] in
+            guard let self, let button = self.status?.button else { return }
+            self.presentControls(button)
+        }
+    }
+
     @objc private func activated() {
         border.finishDivider()
-        controls.dismiss()
+        refreshControls()
         border.orderOut(nil)
         schedule()
     }
 
     @objc private func changed(_ notification: Notification) {
-        if notification.name == NSWorkspace.activeSpaceDidChangeNotification,
-           let id = Desktop.currentID() {
-            menuAnimator.confirmLanding(on: id)
+        if notification.name == NSWorkspace.activeSpaceDidChangeNotification {
+            spaceOutline.begin()
+            if let id = Desktop.currentID() { menuAnimator.confirmLanding(on: id) }
         }
         tabs.clear()
-        controls.dismiss()
+        refreshControls()
         border.orderOut(nil)
         schedule(after: 0.04)
     }
@@ -556,9 +621,14 @@ final class FocusMonitor: NSObject {
                 return row["kCGWindowNumber"] as? UInt32
             })
             if trusted, id != 0, strip?.showsFocusBorder(for: id, mode: result.mode, onScreen: visible) == true {
+                // AX can briefly identify the previous Space's window before
+                // the manager has reconciled the destination layout.
+                guard predictedOrigin != desktop.id else { return }
+                let phase = spaceOutline.draw(at: CACurrentMediaTime())
+                if phase == .waiting && animateSpaceOutline { return }
                 let above = index > 0 ? rows[index - 1]["kCGWindowNumber"] as? UInt32 : nil
                 border.draw(frame, id: id, owner: owner, windowAbove: above, preferences: preferences,
-                            restoring: wasSuspended)
+                            restoring: wasSuspended, spaceArrival: phase == .arrival)
             } else {
                 border.orderOut(nil)
             }

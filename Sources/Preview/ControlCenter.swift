@@ -1,5 +1,6 @@
 import Columns
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct MenuGlyph: Equatable {
     static func itemWidth(compact: Bool, numbered: Bool) -> CGFloat {
@@ -88,137 +89,279 @@ struct MenuWindow: Identifiable {
     let record: SavedWindow
     let name: String
     let icon: NSImage?
+    var title: String? = nil
+    var detached = false
     var id: UInt32 { record.id }
+    var caption: String {
+        guard let title, !title.isEmpty, title != name else { return name }
+        return "\(name) · \(title)"
+    }
 }
 
 enum MenuAction {
-    case focus(SavedWindow)
+    case edit(WindowAction.Operation)
+    case visit(SpaceInfo)
     case command(Command)
     case settings
 }
 
+// Only accept drags originating in the current panel, never arbitrary window IDs.
+struct PanelDrag {
+    struct Payload: Codable, Transferable {
+        let panel: UUID
+        let id: UInt32
+        static var transferRepresentation: some TransferRepresentation {
+            CodableRepresentation(contentType: UTType(exportedAs: "local.nativecolumns.panel-window"))
+                .visibility(.ownProcess)
+        }
+    }
+
+    private let token = UUID()
+    func payload(_ id: UInt32) -> Payload { Payload(panel: token, id: id) }
+
+    func source(_ values: [Payload], windows: [MenuWindow]) -> UInt32? {
+        guard values.count == 1, let value = values.first, value.panel == token,
+              windows.contains(where: { $0.id == value.id }) else { return nil }
+        return value.id
+    }
+}
+
 struct ControlView: View {
     @ObservedObject var keyboard: KeyboardModel
-    let number: Int?
+    let spaces: [SpaceInfo]
+    let occupied: Set<UInt64>
     let trusted: Bool
     let available: Bool
     let diagram: Diagram?
+    let columns: [Strip.ColumnInfo]
     let windows: [MenuWindow]
     let focus: UInt32?
     let motionWarnings: [String]
+    let message: String?
     let accent: Color
     let perform: (MenuAction) -> Void
     @State private var hover: UInt32?
+    @State private var dropSpace: UInt64?
+    @State private var dropWindow: UInt32?
+    private let drag = PanelDrag()
     private var tiled: Bool { diagram != nil }
     private var selected: MenuWindow? { windows.first { $0.id == focus } }
     private var floating: [MenuWindow] { windows.filter { !(diagram?.ids.contains($0.id) ?? false) } }
+    private var hasQuickActions: Bool {
+        guard let diagram else { return false }
+        return diagram.ids.count > 1 || selected.map { $0.detached || diagram.ids.contains($0.id) } == true
+    }
+    private var number: Int? { spaces.first(where: \.current)?.number }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
-                Text(number.map { "Escritorio \($0)" } ?? "NativeColumns").font(.headline)
+                Text(number.map { "Escritorio \($0)" } ?? "NativeColumns")
+                    .font(.system(size: 17, weight: .semibold))
                 Spacer()
                 if trusted && available {
-                    Button {
-                        perform(.command(.toggleLayout))
+                    Menu {
+                        Button("Mosaico") { perform(.command(.toggleLayout)) }.disabled(tiled)
+                        Button("Flotante") { perform(.command(.toggleLayout)) }.disabled(!tiled)
                     } label: {
-                        Label(
-                            tiled ? "Tiling" : "Flotante",
-                            systemImage: tiled ? "rectangle.split.2x1" : "rectangle.on.rectangle")
-                    }.controlSize(.small).help("Alternar modo · \(keyboard.label(.toggleLayout))")
+                        Label(tiled ? "Mosaico" : "Flotante",
+                              systemImage: tiled ? "rectangle.split.2x1" : "rectangle.on.rectangle")
+                    }.menuStyle(.borderlessButton).fixedSize()
+                        .font(.system(size: 12, weight: .medium))
+                        .padding(.horizontal, 9).frame(height: 28)
+                        .background(.primary.opacity(0.08), in: Capsule())
+                        .help("Cambiar modo · \(keyboard.label(.toggleLayout))")
                 }
             }
             if !trusted || !available {
-                Label(
-                    !trusted
-                        ? "Activa Accesibilidad en Configuración." : "Selecciona un escritorio normal de macOS.",
-                    systemImage: !trusted ? "hand.raised" : "rectangle.dashed"
-                )
-                .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Label(!trusted ? "Activa Accesibilidad en Configuración." : "Selecciona un escritorio normal de macOS.",
+                      systemImage: !trusted ? "hand.raised" : "rectangle.dashed")
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } else {
-                if let diagram, diagram.count > 0 { preview(diagram) }
-                if !motionWarnings.isEmpty {
-                    HStack(alignment: .top, spacing: 8) {
-                        Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
-                            .accessibilityHidden(true)
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("Posible retraso al mover columnas").font(.callout.bold())
-                            Text("macOS puede añadir otra animación en \(motionWarnings.formatted(.list(type: .and))).")
-                                .font(.callout).foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(10)
-                    .background(.orange.opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
-                    .accessibilityElement(children: .combine)
+                if !spaces.isEmpty { desktops }
+                if let message {
+                    Label(message, systemImage: "exclamationmark.triangle").font(.callout)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                if let diagram, diagram.count > 0 { preview(diagram) }
                 if windows.isEmpty {
-                    Text("Sin ventanas compatibles").foregroundStyle(.secondary)
+                    VStack(spacing: 8) {
+                        Image(systemName: "macwindow").font(.title)
+                        Text("Sin ventanas compatibles")
+                    }.foregroundStyle(.secondary).frame(maxWidth: .infinity).frame(height: 112)
                 } else if !floating.isEmpty {
-                    if tiled { Text("Flotantes").font(.caption.bold()).foregroundStyle(.secondary) }
-                    ScrollView {
-                        VStack(spacing: 2) {
-                            ForEach(floating) { item in
-                                Button {
-                                    perform(.focus(item.record))
-                                } label: {
-                                    HStack {
-                                        if let icon = item.icon {
-                                            Image(nsImage: icon).resizable().frame(width: 20, height: 20)
-                                        }
-                                        Text(item.name).lineLimit(1)
-                                        Spacer()
-                                        if focus == item.id {
-                                            Image(systemName: "checkmark").foregroundStyle(accent)
-                                        }
-                                    }.padding(.horizontal, 6).frame(height: 30)
-                                        .background(
-                                            hover == item.id ? Color.primary.opacity(0.09) : .clear,
-                                            in: RoundedRectangle(cornerRadius: 6)
-                                        )
-                                        .contentShape(Rectangle())
-                                }.buttonStyle(.plain).onHover { hover = $0 ? item.id : nil }
+                    if let diagram, diagram.count > 0 { Divider() }
+                    floatingList
+                }
+                if !motionWarnings.isEmpty {
+                    Label("macOS puede añadir otra animación en \(motionWarnings.formatted(.list(type: .and))).",
+                          systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                }
+                if hasQuickActions { actions }
+            }
+            Divider()
+            HStack {
+                Button { perform(.command(.navigator)) } label: {
+                    Label("Buscar ventana", systemImage: "magnifyingglass")
+                }.help(keyboard.label(.navigator))
+                Spacer()
+                Button { perform(.settings) } label: {
+                    Label("Ajustes", systemImage: "slider.horizontal.3")
+                }.foregroundStyle(.secondary).help(keyboard.label(.settings))
+                if !hasQuickActions || !trusted || !available { overflow }
+            }.buttonStyle(.plain).frame(height: 22)
+        }
+        .padding(16).frame(width: 402)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 21))
+        .overlay(RoundedRectangle(cornerRadius: 21).strokeBorder(.primary.opacity(0.16)))
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var desktops: some View {
+        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 3), count: min(10, spaces.count)),
+                  spacing: 3) {
+            ForEach(spaces) { space in
+                Button { perform(.visit(space)) } label: {
+                    VStack(spacing: 2) {
+                        Text("\(space.number)").font(.system(size: 13, weight: .semibold)).monospacedDigit()
+                        Circle().frame(width: 3, height: 3).opacity(occupied.contains(space.id) ? 1 : 0)
+                    }
+                    .frame(maxWidth: .infinity).frame(height: 33)
+                    .foregroundStyle(space.current ? Color.white : .primary)
+                    .background(space.current ? accent : .clear, in: RoundedRectangle(cornerRadius: 8))
+                    .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(
+                        dropSpace == space.id ? accent : .clear, lineWidth: 2))
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Escritorio \(space.number)")
+                .accessibilityAddTraits(space.current ? .isSelected : [])
+                .help(space.current ? "Escritorio actual" : "Ir al escritorio \(space.number) o soltar una ventana aquí")
+                .dropDestination(for: PanelDrag.Payload.self) { values, _ in
+                    guard !space.current, let id = drag.source(values, windows: windows) else { return false }
+                    perform(.edit(.move(id, destination: space.id)))
+                    return true
+                } isTargeted: { active in dropSpace = active ? space.id : nil }
+            }
+        }
+        .padding(3).background(.black.opacity(0.10), in: RoundedRectangle(cornerRadius: 12))
+        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.primary.opacity(0.07)))
+    }
+
+    private var floatingList: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(tiled ? "Flotantes" : "Ventanas").font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
+            ScrollView {
+                VStack(spacing: 1) {
+                    ForEach(floating) { item in
+                        Button { perform(.edit(.focus(item.id))) } label: {
+                            HStack(spacing: 8) {
+                                if let icon = item.icon { Image(nsImage: icon).resizable().frame(width: 25, height: 25) }
+                                Text(item.name).lineLimit(1).layoutPriority(1)
+                                Spacer(minLength: 4)
+                                if let title = item.title, title != item.name {
+                                    Text(title).font(.callout).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
+                                }
+                                if focus == item.id { Image(systemName: "checkmark").foregroundStyle(accent) }
+                            }.padding(.horizontal, 6).frame(height: 35)
+                                .background(hover == item.id ? Color.primary.opacity(0.08) : .clear,
+                                            in: RoundedRectangle(cornerRadius: 8)).contentShape(Rectangle())
+                        }.buttonStyle(.plain).onHover { hover = $0 ? item.id : nil }
+                            .help(item.caption).contextMenu { options(item) }
+                            .draggable(drag.payload(item.id)) { dragPreview(item) }
+                    }
+                }
+            }.frame(height: min(143, CGFloat(floating.count) * 36 - 1))
+        }
+    }
+
+    private func dragPreview(_ item: MenuWindow) -> some View {
+        HStack {
+            if let icon = item.icon { Image(nsImage: icon).resizable().frame(width: 24, height: 24) }
+            Text(item.name)
+        }.padding(8).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    @ViewBuilder private func options(_ item: MenuWindow) -> some View {
+        Button("Enfocar \(item.name)") { perform(.edit(.focus(item.id))) }
+        if let column = columns.first(where: { $0.ids.contains(item.id) }) {
+            Button("Separar del mosaico") { perform(.edit(.floating(item.id, true))) }
+            if let other = column.ids.first(where: { $0 != item.id }) {
+                Button("Crear columna propia") { perform(.edit(.arrange(.split(item.id, left: false)))) }
+                Button(column.tabbed ? "Volver a filas" : "Mostrar como pestañas") {
+                    perform(.edit(.arrange(.group(item.id, other, tabs: !column.tabbed))))
+                }
+            }
+            if columns.count > 1 {
+                Menu("Apilar con") {
+                    ForEach(columns.filter { !$0.ids.contains(item.id) }, id: \.selected) { target in
+                        if let other = windows.first(where: { $0.id == target.selected }) {
+                            Button(other.caption) {
+                                perform(.edit(.arrange(.group(item.id, other.id, tabs: target.tabbed))))
                             }
                         }
-                    }.frame(height: min(158, CGFloat(floating.count) * 32 - 2))
-                }
-                if tiled {
-                    Divider()
-                    VStack(spacing: 3) {
-                        let inGrid = focus.map { diagram?.ids.contains($0) == true } ?? false
-                        action(
-                            inGrid ? "Separar del mosaico" : "Volver al mosaico",
-                            "rectangle.on.rectangle", .toggleFloating
-                        )
-                        .disabled(selected == nil)
-                        if let focus, let tabs = diagram?.tabMode(for: focus) {
-                            action(tabs ? "Volver a filas" : "Mostrar como pestañas",
-                                   tabs ? "rectangle.split.1x2" : "macwindow.on.rectangle", .toggleTabs)
-                        }
-                        action("Ancho completo", "arrow.left.and.right", .fullWidth)
-                            .disabled(!inGrid || (diagram?.count ?? 0) < 2)
-                        action("Equilibrar ventanas", "rectangle.split.2x1", .balance)
-                            .disabled(!inGrid || (diagram?.ids.count ?? 0) < 2)
                     }
                 }
             }
-            action("Navegador de ventanas", "rectangle.grid.3x2", .navigator)
-            Divider()
-            HStack {
-                Button {
-                    perform(.settings)
-                } label: {
-                    Label("Configuración…", systemImage: "gearshape")
+        } else if tiled && item.detached {
+            Button("Integrar al mosaico") { perform(.edit(.floating(item.id, false))) }
+        }
+        if spaces.count > 1 {
+            Menu("Mover al escritorio") {
+                ForEach(spaces.filter { !$0.current }) { target in
+                    Button("Escritorio \(target.number)") { perform(.edit(.move(item.id, destination: target.id))) }
                 }
-                .help(keyboard.label(.settings))
-                Spacer()
-                Button("Salir") { perform(.command(.quit)) }.help(keyboard.label(.quit))
-            }.controlSize(.small)
-        }.padding(16).frame(width: trusted && available ? (diagram?.previewWidth ?? 300) + 32 : 332)
-            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-            .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(.quaternary))
-            .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var overflow: some View {
+        Menu {
+            if let selected { options(selected); Divider() }
+            Button("Salir de NativeColumns") { perform(.command(.quit)) }
+        } label: {
+            Image(systemName: "ellipsis")
+        }.menuStyle(.borderlessButton).menuIndicator(.hidden)
+            .frame(width: 35, height: hasQuickActions ? 32 : 24)
+            .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            .accessibilityLabel("Más acciones")
+    }
+
+    private var actions: some View {
+        HStack(spacing: 6) {
+            if let selected, tiled {
+                let column = columns.first { $0.ids.contains(selected.id) }
+                if column != nil || selected.detached {
+                    action(column == nil ? "Integrar" : "Separar", "rectangle.on.rectangle", .toggleFloating)
+                }
+                if let column, columns.count > 1 {
+                    action(column.full ? "Restaurar" : "Ampliar", "arrow.left.and.right", .fullWidth)
+                }
+            }
+            if (diagram?.ids.count ?? 0) > 1 {
+                Button { perform(.edit(.arrange(.balance))) } label: {
+                    actionLabel("Equilibrar", "rectangle.split.3x1")
+                }.help(keyboard.label(.balance))
+            }
+            overflow
+        }.buttonStyle(.plain)
+    }
+
+    private func actionLabel(_ title: String, _ symbol: String) -> some View {
+        HStack(spacing: 5) {
+            Image(systemName: symbol)
+            Text(title).lineLimit(1)
+        }.font(.system(size: 12, weight: .medium))
+            .frame(maxWidth: .infinity).frame(height: 32)
+            .background(.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 8))
+            .contentShape(Rectangle())
+    }
+
+    private func action(_ title: String, _ icon: String, _ command: Command) -> some View {
+        Button { perform(.command(command)) } label: { actionLabel(title, icon) }
+            .help(keyboard.label(command))
     }
 
     private let cellInset: CGFloat = 3
@@ -226,12 +369,12 @@ struct ControlView: View {
     private let tabGap: CGFloat = 8
 
     private func preview(_ map: Diagram) -> some View {
-        let size = map.previewSize
+        let size = CGSize(width: max(370, CGFloat(map.count) * 76), height: max(164, map.previewSize.height))
         let cells = map.cells(size: size, compact: false, focus: focus)
         return VStack(spacing: 8) {
             let selected = cells.first { $0.id == focus }?.rect ?? .zero
             let anchor = UnitPoint(
-                x: min(1, max(0, (selected.midX - map.previewWidth / 2) / max(1, size.width - map.previewWidth))),
+                x: min(1, max(0, (selected.midX - 185) / max(1, size.width - 370))),
                 y: min(1, max(0, (selected.midY - 89) / max(1, size.height - 178))))
             ScrollView([.horizontal, .vertical], showsIndicators: false) {
                 ZStack(alignment: .topLeading) {
@@ -261,17 +404,19 @@ struct ControlView: View {
             .defaultScrollAnchor(anchor)
             .frame(height: min(size.height, 178) + 6)
             HStack {
-                Text(map.ids.count == 1 ? "1 ventana" : "\(map.ids.count) ventanas")
-                Text("·")
-                Text(map.count == 1 ? "1 columna" : "\(map.count) columnas")
+                if (hover ?? focus).flatMap({ map.tabPosition(for: $0) }) == nil {
+                    Text(map.ids.count == 1 ? "1 ventana" : "\(map.ids.count) ventanas")
+                    Text("·")
+                    Text(map.count == 1 ? "1 columna" : "\(map.count) columnas")
+                }
                 Spacer(minLength: 4)
                 if let id = hover ?? focus, let tab = map.tabPosition(for: id) {
                     Text("Pestaña \(tab.index) de \(tab.count)").monospacedDigit().fixedSize()
                 }
-                if let label = windows.first(where: { $0.id == (hover ?? focus) })?.name {
-                    Text(label).lineLimit(1).foregroundStyle(.primary)
+                if let label = windows.first(where: { $0.id == (hover ?? focus) })?.caption {
+                    Text(label).lineLimit(1).truncationMode(.middle).foregroundStyle(.primary).layoutPriority(-1)
                 }
-            }.font(.caption).foregroundStyle(.secondary)
+            }.font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
         }
     }
 
@@ -284,7 +429,7 @@ struct ControlView: View {
                     ForEach(cell.tabs, id: \.self) { id in
                         if let item = windows.first(where: { $0.id == id }) {
                             let selected = id == cell.id
-                            Button { perform(.focus(item.record)) } label: {
+                            Button { perform(.edit(.focus(item.id))) } label: {
                                 Group {
                                     if let icon = item.icon {
                                         Image(nsImage: icon).resizable().frame(width: 16, height: 16)
@@ -302,7 +447,9 @@ struct ControlView: View {
                                         }
                                     }
                                     .contentShape(Rectangle())
-                            }.buttonStyle(.plain).id(id).help(item.name).accessibilityLabel(item.name)
+                            }.buttonStyle(.plain).id(id).help(item.caption)
+                                .contextMenu { options(item) }
+                                .draggable(drag.payload(id)) { dragPreview(item) }.accessibilityLabel(item.name)
                                 .accessibilityAddTraits(selected ? .isSelected : [])
                                 .onHover { hover = $0 ? id : nil }
                         }
@@ -316,13 +463,13 @@ struct ControlView: View {
     }
 
     private func tile(_ item: MenuWindow, size: CGSize) -> some View {
-        let active = focus == item.id
-        let edge = min(28, size.height - 6, size.width - 6)
+        let active = focus == item.id || dropWindow == item.id
+        let edge = min(size.height > 96 ? 42 : 32, size.height - 6, size.width - 6)
         let surface = RoundedRectangle(cornerRadius: 9, style: .continuous)
         let tint = active ? accent : Color.primary
         let hovered = hover == item.id
         return Button {
-            perform(.focus(item.record))
+            perform(.edit(.focus(item.id)))
         } label: {
             VStack(spacing: 4) {
                 if let icon = item.icon { Image(nsImage: icon).resizable().frame(width: edge, height: edge) }
@@ -337,35 +484,27 @@ struct ControlView: View {
                     if hovered { surface.fill(tint.opacity(0.06)) }
                 }
                 .overlay(surface.strokeBorder(tint.opacity(active ? 0.92 : (hovered ? 0.35 : 0.13)),
-                                              lineWidth: active ? 1.5 : 1))
+                                              lineWidth: active ? 2 : 1))
                 .contentShape(Rectangle())
         }.buttonStyle(.plain).onHover { hover = $0 ? item.id : nil }
-            .help("Enfocar \(item.name)").accessibilityLabel(item.name)
+            .help(item.caption).accessibilityLabel(item.caption)
+            .contextMenu { options(item) }
+            .draggable(drag.payload(item.id)) { dragPreview(item) }
+            .dropDestination(for: PanelDrag.Payload.self) { values, _ in
+                guard let id = drag.source(values, windows: windows), id != item.id,
+                      diagram?.ids.contains(id) == true else { return false }
+                perform(.edit(.arrange(.exchangeWindows(id, item.id))))
+                return true
+            } isTargeted: { active in dropWindow = active ? item.id : nil }
             .accessibilityAddTraits(active ? .isSelected : [])
     }
 
-    @State private var hoveredCommand: Command?
-
-    private func action(_ label: String, _ icon: String, _ command: Command) -> some View {
-        Button {
-            perform(.command(command))
-        } label: {
-            HStack {
-                Image(systemName: icon).frame(width: 18)
-                Text(label)
-                Spacer()
-                Text(keyboard.label(command)).font(.caption).foregroundStyle(.secondary)
-            }.padding(.horizontal, 6).frame(height: 27)
-                .background(
-                    hoveredCommand == command ? Color.primary.opacity(0.08) : .clear,
-                    in: RoundedRectangle(cornerRadius: 6)
-                ).contentShape(Rectangle())
-        }.buttonStyle(.plain).onHover { hoveredCommand = $0 ? command : nil }
-    }
 }
 
 // A non-activating panel keeps the external window focused while choosing an action.
 final class ControlPanel: NSPanel {
+    private var refreshTask: Task<Void, Never>?
+    private var visitTask: Task<Void, Never>?
     private var outside: Any?
     private var local: Any?
     override var canBecomeKey: Bool { false }
@@ -380,22 +519,30 @@ final class ControlPanel: NSPanel {
         hidesOnDeactivate = false
         hasShadow = true
         isReleasedWhenClosed = false
-        collectionBehavior = [.transient, .ignoresCycle, .moveToActiveSpace]
+        collectionBehavior = [.transient, .ignoresCycle, .canJoinAllSpaces]
         level = .popUpMenu
         title = "NativeColumns · Centro de control"
     }
 
     func present(_ view: ControlView, from button: NSStatusBarButton) {
         guard let anchor = button.window, let screen = anchor.screen else { return }
-        dismiss()
-        let host = NSHostingView(rootView: view)
-        let size = host.fittingSize
+        let panel = NSHostingView(rootView: view)
+        let preferred = panel.fittingSize
         let rect = anchor.convertToScreen(button.convert(button.bounds, to: nil))
+        let maxHeight = max(120, rect.minY - screen.visibleFrame.minY - 14)
+        let size = CGSize(width: preferred.width, height: min(preferred.height, maxHeight))
+        let host: NSView
+        if preferred.height > maxHeight {
+            host = NSHostingView(rootView: ScrollView { view }.frame(width: size.width, height: size.height))
+        } else {
+            host = panel
+        }
         let x = min(screen.frame.maxX - size.width - 8, max(screen.frame.minX + 8, rect.midX - size.width / 2))
         setFrame(
             CGRect(x: x.rounded(), y: rect.minY - size.height - 6, width: size.width, height: size.height),
             display: false)
         contentView = host
+        guard !isVisible else { return }
         orderFrontRegardless()
         let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         outside = NSEvent.addGlobalMonitorForEvents(matching: clicks) { [weak self] _ in self?.dismiss() }
@@ -405,7 +552,36 @@ final class ControlPanel: NSPanel {
         }
     }
 
+    func visit(_ target: SpaceInfo, failure: @escaping (String) -> Void) {
+        guard isVisible, !target.current, SpaceInfo.list().contains(target) else { return }
+        visitTask?.cancel()
+        visitTask = Task { [weak self] in
+            let reply = try? await Task.detached {
+                try LocalCLI.run(["focus", "--space", String(target.number)])
+            }.value
+            guard !Task.isCancelled, self?.isVisible == true, reply?.ok != true,
+                  Desktop.currentID() != target.id else { return }
+            failure(reply?.message ?? "No se pudo cambiar de escritorio.")
+        }
+    }
+
+    // Activation may precede the Space change. Re-read after the manager has
+    // settled the layout, without reopening a panel the user has closed.
+    func refreshAfterSwitch(_ refresh: @escaping () -> Void) {
+        guard isVisible else { return }
+        refreshTask?.cancel()
+        refreshTask = Task { [weak self] in
+            for delay in [70, 350] {
+                do { try await Task.sleep(for: .milliseconds(delay)) } catch { return }
+                guard self?.isVisible == true, !Task.isCancelled else { return }
+                refresh()
+            }
+        }
+    }
+
     func dismiss() {
+        refreshTask?.cancel()
+        visitTask?.cancel()
         guard isVisible || outside != nil || local != nil else { return }
         if let outside {
             NSEvent.removeMonitor(outside)

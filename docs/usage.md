@@ -219,7 +219,7 @@ On macOS 27, leave the mouse and keyboard idle for a few seconds during the move
 
 The optional desktop number appears before the diagram. With the number visible, the status item reserves 78 pt in adaptive mode and 54 pt in compact mode.
 
-In tiled mode, the **Adaptable** layout uses 24 to 46 pt based on column proportions and usable screen area. It shows up to eight columns and three rows per column around the focused window. The filled cell marks that window. When part of the layout extends offscreen, the bottom line marks the visible section. The panel measures 332 to 400 pt. Its thumbnail uses the same reference and supports scrolling through the entire layout.
+In tiled mode, the **Adaptable** layout uses 24 to 46 pt based on column proportions and usable screen area. It shows up to eight columns and three rows per column around the focused window. The filled cell marks that window. When part of the layout extends offscreen, the bottom line marks the visible section. The panel is 402 pt wide. Its thumbnail uses the same reference and supports scrolling through the entire layout.
 
 As the old thumbnail leaves, the new one enters from the right for forward moves or the left for backward moves. At normal speed, the native style starts fast and slows gradually over 380 ms. The number rolls in place, up for forward moves and down for backward moves. The transition skips intermediate desktops.
 
@@ -241,7 +241,11 @@ To identify the indicators, hover over them.
 
 The control center uses layout geometry and app icons. It does not capture images of window content. Compatible floating windows appear in a list.
 
-- Click a thumbnail to focus its window, even an offscreen window.
+- Select a desktop number to visit it using its Mission Control shortcut. The panel stays open and updates the window map when you change desktops using a number, a shortcut, or a swipe. Dots mark desktops with known windows. Inactive desktop information reflects the last visit.
+- Click a thumbnail or floating window to focus it. Hover for the window title.
+- Drag a tile onto another tile to exchange just those windows. Drag a window onto another desktop number to send it there. On macOS 27, let Mission Control finish before using the pointer.
+- Right-click a window to move it, group it with another column, split it out, or switch between tabs and rows. The available actions depend on the window and its column.
+- **Buscar ventana** opens the window navigator. **Ajustes** opens preferences. The ellipsis menu includes **Salir de NativeColumns**.
 - For layouts with many rows or columns, scroll through the thumbnail.
 - Use the mode button to switch desktop modes.
 - Use quick actions to detach or return the focused window, toggle full width, or balance the layout.
@@ -298,6 +302,8 @@ You can close the panel without quitting the app. To reopen it, right-click the 
 In **Apariencia → Ventana en foco**, disable **Animar al cambiar el foco** to keep the border static. This does not change column animation.
 
 In **Nativo** at 1×, the border starts thin and slightly brighter. It returns to the selected color and thickness in 180 ms. If focus changes again within 160 ms, only the opacity changes over 75 ms. **Instantáneo** and Reduce Motion disable the effect.
+
+When switching desktops, the outline keeps its final color and thickness. At 1×, a recognized desktop shortcut fades out the old outline over 90 ms. Once the destination layout is ready, the new outline fades in over 160 ms.
 
 ### Adjust the border
 

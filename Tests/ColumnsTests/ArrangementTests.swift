@@ -55,3 +55,22 @@ private let sizes: [UInt32: CGSize] = [1:.zero, 2:.zero, 3:.zero, 4:.zero]
     strip.removeForTransfer(3)
     #expect(strip.current == 2)
 }
+
+@Test func exchangeWindowsKeepsNeighborsAndRespectsMinimumHeights() throws {
+    var strip = Strip()
+    strip.update(windows: [1,2,3,4], focused: 2)
+    let rows = try #require(strip.arranging(.group(2,1,tabs: false), box: box, gap: 16, minimums: sizes))
+    let tabs = try #require(rows.arranging(.group(4,3,tabs: true), box: box, gap: 16, minimums: sizes))
+    let swap = try #require(tabs.arranging(.exchangeWindows(2,3), box: box, gap: 16, minimums: sizes))
+    #expect(swap.order == [1,3,2,4])
+    #expect(swap.current == 2)
+    #expect(swap.tabGroups.first?.selected == 2)
+    let reversed = try #require(swap.arranging(.exchangeWindows(1,3), box: box, gap: 16, minimums: sizes))
+    #expect(reversed.order == [3,1,2,4])
+    #expect(reversed.tabGroups.first?.selected == 2)
+    var tall = sizes
+    tall[3] = CGSize(width: 200, height: 800)
+    tall[1] = CGSize(width: 200, height: 300)
+    #expect(tabs.arranging(.exchangeWindows(2,3), box: box, gap: 16, minimums: tall) == nil)
+    #expect(tabs.arranging(.exchangeWindows(2,2), box: box, gap: 16, minimums: sizes) == nil)
+}
