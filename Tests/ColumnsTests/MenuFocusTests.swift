@@ -69,7 +69,7 @@ private func glyph(_ focus: UInt32, offset: CGFloat = 0, tabs: Bool = false, com
 func menuFocusReversesAtDisplayedPosition() async throws {
     guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
     _ = NSApplication.shared
-    let item = NSStatusBar.system.statusItem(withLength: 106)
+    let item = NSStatusBar.system.statusItem(withLength: 78)
     defer { NSStatusBar.system.removeStatusItem(item) }
     let button = try #require(item.button)
     let animator = MenuFocus()

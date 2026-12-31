@@ -2,6 +2,21 @@ import Columns
 import SwiftUI
 
 struct MenuGlyph: Equatable {
+    static func itemWidth(compact: Bool, numbered: Bool) -> CGFloat {
+        // Reserve two digits so switching Spaces never shifts adjacent items.
+        (compact ? 22 : Diagram.maxBarWidth) + (numbered ? 32 : 16)
+    }
+
+    static func spaceTitle(_ number: Int) -> String {
+        // Add three points to AppKit's native title-to-image gap at 12 pt.
+        "\(number) "
+    }
+
+    func canAnimate(from previous: MenuGlyph?) -> Bool {
+        // WindowServer can report a switch before shortcut prediction runs.
+        trusted && available && previous?.trusted == true && previous?.available == true
+    }
+
     let diagram: Diagram?
     let focus: UInt32?
     let trusted: Bool

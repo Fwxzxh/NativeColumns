@@ -137,8 +137,8 @@ struct MenuMotion {
             card.contentsRect = CGRect(x: x / size.width, y: 0, width: width / size.width, height: 1)
             return card
         }
-        diagram = part(0, split)
-        number = split < size.width ? part(split, size.width - split) : nil
+        number = split > 0 ? part(0, split) : nil
+        diagram = part(split, size.width - split)
     }
 }
 
@@ -189,11 +189,11 @@ struct MenuMotion {
             return
         }
         viewport.frame = parent.bounds.insetBy(dx: (parent.bounds.width - frame.size.width) / 2, dy: 0)
-        let w = frame.diagram.bounds.width
-        diagram.layer.frame = frame.diagram.bounds
+        let w = frame.number?.bounds.width ?? 0
+        diagram.layer.frame = frame.diagram.bounds.offsetBy(dx: w, dy: 0)
         // Clip the roll to the central 16 points, preserving the native baseline.
         let inset = max(0, floor((frame.size.height - 16) / 2))
-        number.layer.frame = CGRect(x: w, y: inset, width: frame.size.width - w,
+        number.layer.frame = CGRect(x: 0, y: inset, width: w,
                                     height: frame.size.height - 2 * inset)
         if frame.number == nil { number.clear() }
     }
@@ -206,6 +206,24 @@ struct MenuMotion {
         guard let pendingLanding, pendingLanding.space == space else { return }
         self.pendingLanding = nil
         pendingLanding.start()
+    }
+
+    // Mission Control can hide the status window and keep the main thread
+    // busy after the Space notification. Start the clock only once we can draw.
+    private func presentLanding(_ token: Int, in window: NSWindow?, earliest: CFTimeInterval,
+                                start: @escaping @MainActor () -> Void) {
+        guard generation == token else { return }
+        let now = CACurrentMediaTime()
+        let hidden = window?.occlusionState.contains(.visible) == false
+        if now < earliest || (hidden && now < earliest + 0.5) {
+            let delay = now < earliest ? earliest - now : 1.0 / 60
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak window] in
+                self?.presentLanding(token, in: window, earliest: earliest, start: start)
+            }
+            return
+        }
+        start()
+        CATransaction.flush()
     }
 
     private(set) var image: NSImage?
@@ -246,13 +264,14 @@ struct MenuMotion {
         viewport.isHidden = hidden
         guard let image = bitmap.cgImage else { return nil }
         // The native image has an inset even inside the intrinsic cell width.
-        // Split at the text rect so the final column never rolls with the digits.
-        var split = width
+        // Split the gap between the leading digits and the first column.
+        var split: CGFloat = 0
         if splitNumber || !motion.unified, !button.title.isEmpty, let cell = button.cell {
             let text = cell.titleRect(forBounds: button.bounds)
             let icon = cell.imageRect(forBounds: button.bounds)
-            guard text.width > 0, text.minX >= icon.maxX else { return nil }
-            split = min(width, text.minX - bounds.minX)
+            guard text.width > 0, text.maxX <= icon.minX else { return nil }
+            split = (text.maxX + icon.minX) / 2 - bounds.minX
+            guard split > 0, split < width else { return nil }
         }
         return MenuFrame(image: image, size: bounds.size, split: split)
     }
@@ -348,12 +367,13 @@ struct MenuMotion {
             card.bounds = CGRect(origin: .zero, size: fresh.size)
             card.position = CGPoint(x: viewport.bounds.midX, y: viewport.bounds.midY)
             diagram.layer.addSublayer(card)
-            // Keep the right edge fixed against the digit slot. The old and
+            // Keep the left edge fixed against the digit slot. The old and
             // new diagrams can have different widths (floating vs tiled).
             let lane = CALayer()
             lane.masksToBounds = true
             let width = max(source.diagram.bounds.width, fresh.diagram.bounds.width)
-            lane.frame = CGRect(x: fresh.diagram.bounds.width - width, y: 0,
+            let divider = fresh.number?.bounds.width ?? 0
+            lane.frame = CGRect(x: divider, y: 0,
                                 width: width, height: fresh.size.height)
             card.addSublayer(lane)
             let distance = (width + 2) * (direction == .fromRight ? 1 : -1)
@@ -361,7 +381,7 @@ struct MenuMotion {
             let diagrams = [source.diagram, fresh.diagram]
             for part in diagrams {
                 let offset = part === fresh.diagram ? distance : 0
-                part.frame.origin = CGPoint(x: width - part.bounds.width + offset, y: 0)
+                part.frame.origin = CGPoint(x: offset, y: 0)
                 lane.addSublayer(part)
             }
             var digits: [CALayer] = []
@@ -370,12 +390,13 @@ struct MenuMotion {
                 let clip = CALayer()
                 clip.masksToBounds = true
                 let height: CGFloat = 16
-                clip.frame = CGRect(x: fresh.diagram.bounds.width, y: floor((fresh.size.height - height) / 2),
-                                    width: max(outgoing.bounds.width, incoming.bounds.width), height: height)
+                let digitWidth = max(outgoing.bounds.width, incoming.bounds.width)
+                clip.frame = CGRect(x: divider - digitWidth, y: floor((fresh.size.height - height) / 2),
+                                    width: digitWidth, height: height)
                 card.addSublayer(clip)
                 let delta = direction == .fromRight ? height : -height
-                outgoing.position = CGPoint(x: outgoing.bounds.midX, y: height / 2)
-                incoming.position = CGPoint(x: incoming.bounds.midX, y: height / 2 + delta)
+                outgoing.position = CGPoint(x: digitWidth - outgoing.bounds.midX, y: height / 2)
+                incoming.position = CGPoint(x: digitWidth - incoming.bounds.midX, y: height / 2 + delta)
                 digits = [outgoing, incoming]
                 for digit in digits { clip.addSublayer(digit) }
             }
@@ -384,11 +405,10 @@ struct MenuMotion {
             let rollDistance: CGFloat = direction == .fromRight ? -16 : 16
             let marginSeconds = Double(motion.timing.delayMS) / 1000
             let rollDuration = Double(motion.timing.rollMS) / 1000 / min(1.5, max(0.5, speed))
-            let start = {
+            let start: @MainActor () -> Void = {
                 CATransaction.begin()
                 CATransaction.setCompletionBlock(finish)
-                let now = CACurrentMediaTime()
-                let earliest = arrival.map { max(now, $0 + marginSeconds) } ?? now
+                let earliest = CACurrentMediaTime()
                 for part in diagrams {
                     let glide = CABasicAnimation(keyPath: "position.x")
                     glide.fromValue = part.position.x
@@ -414,7 +434,9 @@ struct MenuMotion {
                 CATransaction.commit()
             }
             if let arrival {
-                pendingLanding = (current.id, start)
+                pendingLanding = (current.id, { [weak self, weak button] in
+                    self?.presentLanding(token, in: button?.window, earliest: arrival + marginSeconds, start: start)
+                })
                 // Keep the full glide if the Space notification is late or absent.
                 let delay = max(0, arrival + 0.32 - CACurrentMediaTime())
                 DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
@@ -422,7 +444,7 @@ struct MenuMotion {
                     self.confirmLanding(on: current.id)
                 }
             } else {
-                start()
+                presentLanding(token, in: button.window, earliest: CACurrentMediaTime(), start: start)
             }
             return
         }

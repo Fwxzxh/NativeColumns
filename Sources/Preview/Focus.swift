@@ -177,9 +177,9 @@ final class FocusMonitor: NSObject {
     private func updateMenu(_ button: NSStatusBarButton, current: SpaceInfo?, desktop: Desktop?,
                             trusted: Bool, focus: UInt32?, arrival: CFTimeInterval? = nil) {
         if trusted, current?.id == predictedOrigin, predictedOrigin != nil { return }
-        let width: CGFloat = (preferences.compactBar ? 22 : 64) + (preferences.showSpaceNumber ? 42 : 16)
+        let width: CGFloat = MenuGlyph.itemWidth(compact: preferences.compactBar, numbered: preferences.showSpaceNumber)
         if status?.length != width { status?.length = width }
-        let number = preferences.showSpaceNumber ? current.map { " \($0.number)" } ?? "" : ""
+        let number = preferences.showSpaceNumber ? current.map { MenuGlyph.spaceTitle($0.number) } ?? "" : ""
         var selection = focus
         let diagram = desktop.flatMap { desk -> Diagram? in
             let viewport = preferences.config.gaps.box(desk.area)
@@ -202,12 +202,11 @@ final class FocusMonitor: NSObject {
             if controls.isVisible { controls.dismiss() }
             let same = glyph?.diagram.map { old in next.diagram.map { old.sameLayout(as: $0) } ?? false }
                 ?? (next.diagram == nil)
-            let enabled = (arrival != nil || glyphSpace?.id == current?.id) && glyph?.trusted == true && glyph?.available == true && next.trusted && next.available
             let timing = preferences.menuTiming
             menuAnimator.motion = MenuMotion(timing: timing, diagramMS: Double(timing.slideMS), landingBraking: timing.braking)
             menuAnimator.update(button, image: next.image(previousWidth: menuAnimator.image?.size.width), title: number,
                                 previous: glyphSpace, current: current, layoutChanged: !same,
-                                style: enabled ? preferences.motionStyle : .instant, speed: preferences.motionSpeed,
+                                style: next.canAnimate(from: glyph) ? preferences.motionStyle : .instant, speed: preferences.motionSpeed,
                                 reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
                                 floating: next.floating, arrival: arrival)
             glyph = next
@@ -277,8 +276,8 @@ final class FocusMonitor: NSObject {
             button.target = self
             button.action = #selector(menuClick(_:))
             button.sendAction(on:[.leftMouseUp,.rightMouseUp])
-            button.imagePosition = .imageLeading
-            button.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+            button.imagePosition = .imageTrailing
+            button.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
         }
         NotificationCenter.default.addObserver(self, selector: #selector(outlineOcclusionChanged),
             name: NSWindow.didChangeOcclusionStateNotification, object: border)

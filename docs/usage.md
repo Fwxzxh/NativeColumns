@@ -217,7 +217,9 @@ On macOS 27, leave the mouse and keyboard idle for a few seconds during the move
 | Right-click or ⌃ + click | Open settings (**Configuración**) |
 | ⌥ + click | Switch the current desktop between tiled and floating modes |
 
-In tiled mode, the **Adaptable** layout uses 24 to 64 pt based on column proportions and usable screen area. It shows up to eight columns and three rows per column around the focused window. The filled cell marks that window. When part of the layout extends offscreen, the bottom line marks the visible section. The panel measures 332 to 400 pt. Its thumbnail uses the same reference and supports scrolling through the entire layout.
+The optional desktop number appears before the diagram. With the number visible, the status item reserves 78 pt in adaptive mode and 54 pt in compact mode.
+
+In tiled mode, the **Adaptable** layout uses 24 to 46 pt based on column proportions and usable screen area. It shows up to eight columns and three rows per column around the focused window. The filled cell marks that window. When part of the layout extends offscreen, the bottom line marks the visible section. The panel measures 332 to 400 pt. Its thumbnail uses the same reference and supports scrolling through the entire layout.
 
 As the old thumbnail leaves, the new one enters from the right for forward moves or the left for backward moves. At normal speed, the native style starts fast and slows gradually over 380 ms. The number rolls in place, up for forward moves and down for backward moves. The transition skips intermediate desktops.
 
@@ -227,7 +229,7 @@ Transitions use the selected speed. **Instantáneo** and macOS Reduce Motion (**
 
 The menu bar reserves a fixed width for each combination of size and visible number. With keyboard access, it recognizes unique numbered Mission Control shortcuts by key code and modifiers. It does not read text or save keystrokes.
 
-The menu bar prepares the destination outside the visible thumbnail area. It waits for the desktop change notification before it starts to slow the animation. It allows a 140 ms margin from the expected arrival time for the menu bar update. If the notification does not arrive, a timeout limits the wait. The menu bar checks the actual desktop to correct prediction errors. For gestures or without keyboard access, it updates the indicator once it identifies the desktop, without extra motion.
+The menu bar prepares the destination outside the visible thumbnail area. It waits for the desktop change notification before it starts to slow the animation. It allows a 140 ms margin from the expected arrival time for the menu bar update. The slide starts when the main thread can draw and the status window is visible. It waits up to 500 ms for visibility after the scheduled start. If the notification does not arrive, a timeout limits the wait. The menu bar checks the actual desktop to correct prediction errors. If macOS reports a switch before shortcut prediction runs, or the switch comes from a gesture, the indicator animates as soon as the destination is known.
 
 In **General → Barra de menús**, select **Compacta** to restore the 22 pt icon with up to three columns. You can also hide the desktop number.
 

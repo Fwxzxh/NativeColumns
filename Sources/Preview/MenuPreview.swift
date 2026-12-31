@@ -10,11 +10,11 @@ import Columns
     private var step = 0
 
     func configure(_ tip: String, fixedWidth: Bool = false) {
-        if fixedWidth { item.length = 106 }
+        if fixedWidth { item.length = MenuGlyph.itemWidth(compact: false, numbered: true) }
         guard let button = item.button else { return }
         button.wantsLayer = true
-        button.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
-        button.imagePosition = .imageLeading
+        button.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+        button.imagePosition = .imageTrailing
         button.toolTip = tip
     }
 
@@ -67,7 +67,7 @@ import Columns
         let glyph = MenuGlyph(diagram: floating ? nil : diagram,
                               focus: floating ? nil : ids[1], trusted: true, available: true,
                               floatingMap: number == 5 ? map : nil)
-        animator.update(button, image: glyph.image(previousWidth: animator.image?.size.width), title: hideNumber ? "" : " \(number)",
+        animator.update(button, image: glyph.image(previousWidth: animator.image?.size.width), title: hideNumber ? "" : MenuGlyph.spaceTitle(number),
                         previous: previous, current: space, layoutChanged: false, style: .native, speed: 1,
                         reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, floating: glyph.floating)
         previous = space

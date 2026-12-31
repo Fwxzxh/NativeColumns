@@ -22,14 +22,15 @@ func statusButtonRetargetsInFlight() async throws {
     defer { NSStatusBar.system.removeStatusItem(item) }
     let button = try #require(item.button)
     button.wantsLayer = true
-    button.imagePosition = .imageLeading
+    button.imagePosition = .imageTrailing
+    button.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
     let animator = MenuAnimator()
     animator.motion = MenuMotion(diagramMS: 350, unified: false)
     var previous: SpaceInfo?
     func show(_ number: Int, style: MotionStyle = .native, reduce: Bool = false) {
         let space = SpaceInfo(id: UInt64(number), key: "test", number: number, current: true)
         animator.update(button, image: FloatingMap.image(nil, compact: false, previousWidth: number == 1 ? 32 : 56),
-                        title: " \(number)", previous: previous, current: space, layoutChanged: true,
+                        title: MenuGlyph.spaceTitle(number), previous: previous, current: space, layoutChanged: true,
                         style: style, speed: 1, reduceMotion: reduce, floating: true)
         previous = space
     }
@@ -55,7 +56,7 @@ func statusButtonRetargetsInFlight() async throws {
     let outgoing = try #require(diagram.sublayers?.first)
     let incoming = try #require(diagram.sublayers?.last)
     let digit = try #require(number.sublayers?.last)
-    #expect(diagram.frame.maxX == number.frame.minX)
+    #expect(number.frame.maxX == diagram.frame.minX)
     #expect(incoming.animation(forKey: "position.x")?.duration == 0.35)
     #expect(incoming.animation(forKey: "position.y") == nil)
     #expect(digit.animation(forKey: "position.x") == nil)
@@ -96,7 +97,7 @@ func statusButtonRetargetsInFlight() async throws {
         #expect((diagram.sublayers?.count ?? 0) <= 3)
         #expect(button.title.isEmpty)
     }
-    #expect(animator.title == " 7")
+    #expect(animator.title == MenuGlyph.spaceTitle(7))
     show(1, reduce: true)
     #expect(button.title == animator.title)
     show(4, style: .instant)
@@ -203,8 +204,8 @@ func animatedViewportMatchesRestingButton() async throws {
     defer { NSStatusBar.system.removeStatusItem(item) }
     let button = try #require(item.button)
     button.wantsLayer = true
-    button.imagePosition = .imageLeading
-    button.font = .monospacedDigitSystemFont(ofSize: 12, weight: .medium)
+    button.imagePosition = .imageTrailing
+    button.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
     var strip = Strip()
     strip.update(windows: [1, 2, 3], focused: 2)
     let screen = CGRect(x: 0, y: 0, width: 1600, height: 900)
@@ -220,7 +221,7 @@ func animatedViewportMatchesRestingButton() async throws {
     var previous: SpaceInfo?
     func show(_ n: Int) {
         let space = SpaceInfo(id: UInt64(n), key: "test", number: n, current: true)
-        animator.update(button, image: icon, title: " \(n)", previous: previous, current: space,
+        animator.update(button, image: icon, title: MenuGlyph.spaceTitle(n), previous: previous, current: space,
                         layoutChanged: false, style: .native, speed: 1, reduceMotion: false, floating: false)
         previous = space
     }
@@ -248,7 +249,7 @@ func animatedViewportMatchesRestingButton() async throws {
     try #require(layers.count == 2)
     for (graphic, label) in zip(layers, labels) {
         let rep = NSBitmapImageRep(cgImage: graphic.contents as! CGImage)
-        let cut = Int((CGFloat(rep.pixelsWide) * label.contentsRect.minX).rounded())
+        let cut = Int((CGFloat(rep.pixelsWide) * label.contentsRect.maxX).rounded())
         let scale = CGFloat(rep.pixelsWide) / (graphic.bounds.width + label.bounds.width)
         // Check the actual rendered gap on both sides of the split.
         for x in (cut - 1)...cut {
@@ -259,14 +260,14 @@ func animatedViewportMatchesRestingButton() async throws {
         }
         let inset = Int((label.bounds.height - tracks[1].bounds.height) * scale / 2)
         for y in 0..<rep.pixelsHigh where y < inset || y >= rep.pixelsHigh - inset {
-            let clear = (cut..<rep.pixelsWide).allSatisfy { x in
+            let clear = (0..<cut).allSatisfy { x in
                 (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) < 0.01
             }
             #expect(clear)
         }
-        #expect(graphic.contentsRect.maxX == label.contentsRect.minX)
+        #expect(graphic.contentsRect.minX == label.contentsRect.maxX)
         #expect(graphic.bounds.width >= icon.size.width)
-        #expect(label.contentsRect.maxX == 1)
+        #expect(label.contentsRect.minX == 0)
     }
     let outgoing = NSBitmapImageRep(cgImage: layers[0].contents as! CGImage)
     let incoming = NSBitmapImageRep(cgImage: layers[1].contents as! CGImage)
@@ -279,7 +280,7 @@ func animatedViewportMatchesRestingButton() async throws {
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["NC_TEST_MENU"] == "1"))
 func labSlidesOnlyOriginAndDestinationAsWholeButtons() async throws {
     try await checkWholeButtonSlide(width: NSStatusItem.variableLength)
-    try await checkWholeButtonSlide(width: 106)
+    try await checkWholeButtonSlide(width: 78)
 }
 
 @MainActor private func checkWholeButtonSlide(width: CGFloat) async throws {
@@ -288,14 +289,15 @@ func labSlidesOnlyOriginAndDestinationAsWholeButtons() async throws {
     defer { NSStatusBar.system.removeStatusItem(item) }
     let button = try #require(item.button)
     button.wantsLayer = true
-    button.imagePosition = .imageLeading
+    button.imagePosition = .imageTrailing
+    button.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
     let animator = MenuAnimator()
     animator.motion = MenuMotion(diagramMS: 300, landingOnly: false)
     var previous: SpaceInfo?
     func show(_ n: Int) {
         let space = SpaceInfo(id: UInt64(n), key: "test", number: n, current: true)
         animator.update(button, image: FloatingMap.image(nil, compact: false, previousWidth: n == 1 ? 32 : 56),
-                        title: " \(n)", previous: previous, current: space, layoutChanged: false,
+                        title: MenuGlyph.spaceTitle(n), previous: previous, current: space, layoutChanged: false,
                         style: .native, speed: 1, reduceMotion: false, floating: false)
         previous = space
     }
@@ -335,44 +337,45 @@ func labSlidesOnlyOriginAndDestinationAsWholeButtons() async throws {
     let moving = try #require(strip.sublayers?.last)
     let initialBounds = moving.bounds
     let latest = FloatingMap.image(nil, compact: true, previousWidth: 22)
-    animator.update(button, image: latest, title: " 10", previous: previous, current: previous,
+    animator.update(button, image: latest, title: MenuGlyph.spaceTitle(10), previous: previous, current: previous,
                     layoutChanged: true, style: .native, speed: 1, reduceMotion: false, floating: false)
     #expect(moving.bounds == initialBounds)
     #expect(strip.sublayers?.last === moving)
     #expect(button.title.isEmpty)
     try await Task.sleep(for: .milliseconds(500))
     #expect(button.image?.size == latest.size)
-    #expect(button.title == " 10")
+    #expect(button.title == MenuGlyph.spaceTitle(10))
     show(1)
     let back = try #require(strip.sublayers?.last?.animation(forKey: "position.x") as? CABasicAnimation)
     #expect(try #require(back.fromValue as? Double) < strip.bounds.midX)
     show(1)
     #expect(strip.sublayers?.count == 2)
-    animator.update(button, image: animator.image, title: " 1", previous: previous, current: previous,
+    animator.update(button, image: animator.image, title: MenuGlyph.spaceTitle(1), previous: previous, current: previous,
                     layoutChanged: false, style: .native, speed: 1, reduceMotion: true, floating: false)
-    #expect(button.title == " 1")
+    #expect(button.title == MenuGlyph.spaceTitle(1))
     #expect(strip.superlayer?.superlayer == nil)
 }
 
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["NC_TEST_MENU"] == "1"))
 func landingKeepsDestinationVisibleAndWithinSlot() async throws {
     _ = NSApplication.shared
-    let item = NSStatusBar.system.statusItem(withLength: 106)
+    let item = NSStatusBar.system.statusItem(withLength: 78)
     defer { NSStatusBar.system.removeStatusItem(item) }
     let button = try #require(item.button)
     button.wantsLayer = true
-    button.imagePosition = .imageLeading
+    button.imagePosition = .imageTrailing
+    button.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
     let layer = try #require(button.layer)
     let animator = MenuAnimator()
     var previous: SpaceInfo?
     func show(_ n: Int, reduce: Bool = false, arrival: CFTimeInterval? = nil) {
         let space = SpaceInfo(id: UInt64(n), key: "test", number: n, current: true)
-        animator.update(button, image: FloatingMap.image(nil, compact: false, previousWidth: 64),
-                        title: " \(n)", previous: previous, current: space, layoutChanged: true,
+        animator.update(button, image: FloatingMap.image(nil, compact: false, previousWidth: Diagram.maxBarWidth),
+                        title: MenuGlyph.spaceTitle(n), previous: previous, current: space, layoutChanged: true,
                         style: .native, speed: 1, reduceMotion: reduce, floating: false, arrival: arrival)
         previous = space
     }
-    show(1)
+    show(9)
     for n in [10, 4] {
         let arrival = n == 10 ? CACurrentMediaTime() + 0.02 : nil
         show(n, arrival: arrival)
@@ -390,7 +393,8 @@ func landingKeepsDestinationVisibleAndWithinSlot() async throws {
         let outgoing = try #require(lane.sublayers?.first)
         let incoming = try #require(lane.sublayers?.last)
         #expect(!lane.bounds.intersects(incoming.frame))
-        #expect(lane.bounds.contains(outgoing.frame))
+        #expect(lane.bounds.contains(outgoing.frame), "\(lane.bounds) vs \(outgoing.frame)")
+        try await waitForMenuSlide(incoming)
         let slide = try #require(incoming.animation(forKey: "position.x") as? CABasicAnimation)
         let exit = try #require(outgoing.animation(forKey: "position.x") as? CABasicAnimation)
         let origin = try #require(slide.fromValue as? Double)
@@ -398,7 +402,7 @@ func landingKeepsDestinationVisibleAndWithinSlot() async throws {
         let offset = origin - end
         #expect(n == 10 ? offset > 0 : offset < 0)
         #expect(abs(offset) >= Double(lane.bounds.width))
-        #expect(abs(end + incoming.bounds.midX - lane.bounds.width) < 0.001)
+        #expect(abs(end - incoming.bounds.midX) < 0.001)
         #expect(exit.beginTime == slide.beginTime)
         #expect(exit.duration == slide.duration)
         #expect(abs(slide.duration - 0.38) < 0.001)
@@ -407,11 +411,11 @@ func landingKeepsDestinationVisibleAndWithinSlot() async throws {
         curve.getControlPoint(at: 1, values: &entry)
         #expect(entry[1] > entry[0])
         if let arrival {
-            #expect(abs(slide.beginTime - arrival - 0.14) < 0.002)
+            #expect(slide.beginTime >= arrival + 0.139)
         }
         let clip = try #require(card.sublayers?.last)
         #expect(clip.masksToBounds)
-        #expect(clip.frame.minX == card.sublayers?.first?.frame.maxX)
+        #expect(clip.frame.maxX == card.sublayers?.first?.frame.minX)
         let digits = try #require(clip.sublayers)
         #expect(digits.count == 2)
         for digit in digits {
@@ -424,11 +428,11 @@ func landingKeepsDestinationVisibleAndWithinSlot() async throws {
         }
         #expect(button.title.isEmpty)
         try await Task.sleep(for: .milliseconds(750))
-        #expect(button.title == " \(n)")
+        #expect(button.title == MenuGlyph.spaceTitle(n))
         #expect(strip.superlayer?.superlayer == nil)
     }
     show(1, reduce: true)
-    #expect(button.title == " 1")
+    #expect(button.title == MenuGlyph.spaceTitle(1))
 }
 
 @Test func predictsOnlyUniqueNumberedSystemShortcuts() {
@@ -448,11 +452,12 @@ func landingKeepsDestinationVisibleAndWithinSlot() async throws {
 @MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["NC_TEST_MENU"] == "1"))
 func rapidLandingsIgnoreOldConfirmationAndUseLiveTiming() async throws {
     _ = NSApplication.shared
-    let item = NSStatusBar.system.statusItem(withLength: 106)
+    let item = NSStatusBar.system.statusItem(withLength: 78)
     defer { NSStatusBar.system.removeStatusItem(item) }
     let button = try #require(item.button)
     button.wantsLayer = true
-    button.imagePosition = .imageLeading
+    button.imagePosition = .imageTrailing
+    button.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
     let animator = MenuAnimator()
     let timing = MenuTiming(delayMS: 110, slideMS: 240, rollDelayMS: 50, rollMS: 170, braking: 0.46)
     animator.motion = MenuMotion(timing: timing, diagramMS: Double(timing.slideMS), landingBraking: timing.braking)
@@ -460,8 +465,8 @@ func rapidLandingsIgnoreOldConfirmationAndUseLiveTiming() async throws {
     let arrival = CACurrentMediaTime() + 0.04
     for n in [4, 1, 10, 4] {
         let target = SpaceInfo(id: UInt64(n), key: "test", number: n, current: true)
-        animator.update(button, image: FloatingMap.image(nil, compact: false, previousWidth: 64),
-                        title: " \(n)", previous: previous, current: target, layoutChanged: true,
+        animator.update(button, image: FloatingMap.image(nil, compact: false, previousWidth: Diagram.maxBarWidth),
+                        title: MenuGlyph.spaceTitle(n), previous: previous, current: target, layoutChanged: true,
                         style: .native, speed: 1, reduceMotion: false, floating: false, arrival: arrival)
         previous = target
     }
@@ -472,25 +477,30 @@ func rapidLandingsIgnoreOldConfirmationAndUseLiveTiming() async throws {
     animator.confirmLanding(on: 1)
     #expect(column.animationKeys() == nil)
     animator.confirmLanding(on: 4)
+    #expect(column.animationKeys() == nil)
+    // Simulate Mission Control holding the main thread beyond the deadline.
+    usleep(210_000)
+    let resumed = CACurrentMediaTime()
+    try await waitForMenuSlide(column)
     let slide = try #require(column.animation(forKey: "position.x"))
     let roll = try #require(digit.animation(forKey: "position.y"))
-    #expect(abs(slide.beginTime - arrival - 0.11) < 0.002)
+    #expect(slide.beginTime >= resumed)
     #expect(abs(slide.duration - 0.24) < 0.002)
     #expect(abs(roll.beginTime - slide.beginTime - 0.05) < 0.002)
     #expect(roll.duration == 0.17)
     try await Task.sleep(for: .milliseconds(550))
-    #expect(button.title == " 4")
+    #expect(button.title == MenuGlyph.spaceTitle(4))
     #expect(card.superlayer == nil)
 }
 
 @MainActor @Test func scratchpadMarkerKeepsMenuWidthAndSpaceNumber() throws {
     _ = NSApplication.shared
-    for width: CGFloat in [38, 106] {
+    for width: CGFloat in [38, 78] {
         let item = NSStatusBar.system.statusItem(withLength: width)
         defer { NSStatusBar.system.removeStatusItem(item) }
         let button = try #require(item.button)
         button.wantsLayer = true
-        button.title = width == 38 ? "" : " 4"
+        button.title = width == 38 ? "" : "4"
         button.window?.contentView?.layoutSubtreeIfNeeded()
         let parent = try #require(button.layer)
         let animator = MenuAnimator()
@@ -504,8 +514,79 @@ func rapidLandingsIgnoreOldConfirmationAndUseLiveTiming() async throws {
         #expect(marker.frame.midX == parent.bounds.midX)
         #expect(parent.bounds.contains(marker.frame))
         #expect(item.length == width)
-        #expect(button.title == (width == 38 ? "" : " 4"))
+        #expect(button.title == (width == 38 ? "" : "4"))
         animator.setScratchpadVisibility(0, on: button)
         #expect(marker.superlayer == nil)
+    }
+}
+
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["NC_TEST_MENU"] == "1"))
+func leadingSpaceNumberFitsBothMenuSizes() throws {
+    _ = NSApplication.shared
+    for compact in [false, true] {
+        let width = MenuGlyph.itemWidth(compact: compact, numbered: true)
+        #expect(width == (compact ? 54 : 78))
+        let item = NSStatusBar.system.statusItem(withLength: width)
+        defer { NSStatusBar.system.removeStatusItem(item) }
+        let button = try #require(item.button)
+        button.imagePosition = .imageTrailing
+        button.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+        button.image = FloatingMap.image(nil, compact: compact, previousWidth: Diagram.maxBarWidth)
+        let cell = try #require(button.cell)
+        for n in [9, 10] {
+            button.title = MenuGlyph.spaceTitle(n)
+            button.window?.contentView?.layoutSubtreeIfNeeded()
+            let text = cell.titleRect(forBounds: button.bounds)
+            let icon = cell.imageRect(forBounds: button.bounds)
+            #expect(text.minX >= 0 && text.maxX < icon.minX)
+            #expect(icon.maxX <= width)
+            #expect(button.intrinsicContentSize.width <= width)
+            #expect(item.length == width)
+        }
+    }
+}
+
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["NC_TEST_MENU"] == "1"))
+func observedSpaceSwitchesAnimateWithoutPrediction() async throws {
+    _ = NSApplication.shared
+    let item = NSStatusBar.system.statusItem(withLength: MenuGlyph.itemWidth(compact: false, numbered: true))
+    defer { NSStatusBar.system.removeStatusItem(item) }
+    let button = try #require(item.button)
+    button.wantsLayer = true
+    button.imagePosition = .imageTrailing
+    button.font = .monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
+    let animator = MenuAnimator()
+    var previous: SpaceInfo?
+    var priorGlyph: MenuGlyph?
+    for n in [1, 4, 1, 4, 1] {
+        let target = SpaceInfo(id: UInt64(n), key: "test", number: n, current: true)
+        var strip = Strip()
+        strip.update(windows: n == 1 ? [1, 2] : [1, 2, 3, 4], focused: 1)
+        let glyph = MenuGlyph(diagram: strip.diagram(), focus: 1, trusted: true, available: true)
+        animator.update(button, image: glyph.image(), title: MenuGlyph.spaceTitle(n),
+                        previous: previous, current: target, layoutChanged: true,
+                        style: glyph.canAnimate(from: priorGlyph) ? .native : .instant,
+                        speed: 1, reduceMotion: false, floating: false, arrival: nil)
+        if previous != nil {
+            let card = try #require(button.layer?.sublayers?.last?.sublayers?.first?.sublayers?.first)
+            let icon = try #require(card.sublayers?.first?.sublayers?.last)
+            let digit = try #require(card.sublayers?.last?.sublayers?.last)
+            try await waitForMenuSlide(icon)
+            let glide = try #require(icon.animation(forKey: "position.x") as? CABasicAnimation)
+            let start = try #require(glide.fromValue as? Double)
+            let end = try #require(glide.toValue as? Double)
+            #expect(n == 4 ? start > end : start < end)
+            #expect(digit.animation(forKey: "position.y") != nil)
+        }
+        priorGlyph = glyph
+        previous = target
+    }
+}
+
+// A newly created status item can initially be occluded.
+@MainActor private func waitForMenuSlide(_ layer: CALayer) async throws {
+    for _ in 0..<80 {
+        if layer.animation(forKey: "position.x") != nil { return }
+        try await Task.sleep(for: .milliseconds(10))
     }
 }

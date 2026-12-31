@@ -69,8 +69,10 @@ public struct Diagram: Equatable, Sendable {
         return CGSize(width: width, height: max(height, CGFloat(36 * rows)))
     }
 
+    public static let maxBarWidth: CGFloat = 46
+
     public var barWidth: CGFloat {
-        min(64, max(24, CGFloat(count) * 8, (16 * aspect).rounded()))
+        min(Self.maxBarWidth, max(24, CGFloat(count) * 8, (16 * aspect).rounded()))
     }
 
     // Scrolling changes the viewport marker, but not the layout.

@@ -51,7 +51,7 @@ func measureMenuCadence() async throws {
     _ = NSApplication.shared
     let screen = try #require(NSScreen.screens.first)
     try #require(!NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
-    let item = NSStatusBar.system.statusItem(withLength: 106)
+    let item = NSStatusBar.system.statusItem(withLength: 78)
     defer { NSStatusBar.system.removeStatusItem(item) }
     let button = try #require(item.button)
     let probe = MenuCadenceProbe()
