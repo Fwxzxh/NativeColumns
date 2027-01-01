@@ -99,6 +99,7 @@ struct MenuWindow: Identifiable {
 }
 
 enum MenuAction {
+    case scratchpadAdd(SavedWindow)
     case edit(WindowAction.Operation)
     case visit(SpaceInfo)
     case command(Command)
@@ -139,8 +140,12 @@ struct ControlView: View {
     let motionWarnings: [String]
     let message: String?
     let accent: Color
+    var scratchpadApps: [NSRunningApplication] = []
+    var scratchpadActive = false
+    var scratchpadPinned = false
     let perform: (MenuAction) -> Void
     @State private var hover: UInt32?
+    @State private var dropScratchpad = false
     @State private var dropSpace: UInt64?
     @State private var dropWindow: UInt32?
     private let drag = PanelDrag()
@@ -199,6 +204,8 @@ struct ControlView: View {
                         .font(.caption).foregroundStyle(.secondary).lineLimit(2)
                 }
                 if hasQuickActions { actions }
+                Divider()
+                scratchpadRow
             }
             Divider()
             HStack {
@@ -216,6 +223,38 @@ struct ControlView: View {
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 21))
         .overlay(RoundedRectangle(cornerRadius: 21).strokeBorder(.primary.opacity(0.16)))
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var scratchpadRow: some View {
+        Button { perform(.command(.scratchpad)) } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "square.stack.3d.up")
+                    .foregroundStyle(scratchpadActive || dropScratchpad ? accent : .secondary)
+                Text(dropScratchpad ? "Añadir app al scratchpad" : "Scratchpad").fontWeight(.medium)
+                if scratchpadPinned { Image(systemName: "pin.fill").font(.caption).foregroundStyle(.secondary) }
+                if !dropScratchpad {
+                    HStack(spacing: -3) {
+                        ForEach(scratchpadApps.prefix(4), id: \.processIdentifier) { app in
+                            if let icon = app.icon { Image(nsImage: icon).resizable().frame(width: 22, height: 22) }
+                        }
+                    }
+                    if scratchpadApps.count > 4 { Text("+\(scratchpadApps.count - 4)").font(.caption) }
+                }
+                Spacer()
+                Text(scratchpadActive ? "Ocultar" : "Abrir").foregroundStyle(.secondary)
+                Text(keyboard.label(.scratchpad)).font(.caption).foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, 8).frame(height: 34)
+            .background(accent.opacity(dropScratchpad ? 0.22 : scratchpadActive ? 0.12 : 0.05),
+                        in: RoundedRectangle(cornerRadius: 9))
+            .contentShape(Rectangle())
+        }.buttonStyle(.plain).help("Arrastra una ventana para compartir toda su aplicación")
+            .dropDestination(for: PanelDrag.Payload.self) { values, _ in
+                guard let id = drag.source(values, windows: windows),
+                      let item = windows.first(where: { $0.id == id }) else { return false }
+                perform(.scratchpadAdd(item.record))
+                return true
+            } isTargeted: { dropScratchpad = $0 }
     }
 
     private var desktops: some View {
@@ -286,6 +325,9 @@ struct ControlView: View {
 
     @ViewBuilder private func options(_ item: MenuWindow) -> some View {
         Button("Enfocar \(item.name)") { perform(.edit(.focus(item.id))) }
+        if !scratchpadApps.contains(where: { $0.processIdentifier == item.record.pid }) {
+            Button("Añadir app al scratchpad") { perform(.scratchpadAdd(item.record)) }
+        }
         if let column = columns.first(where: { $0.ids.contains(item.id) }) {
             Button("Separar del mosaico") { perform(.edit(.floating(item.id, true))) }
             if let other = column.ids.first(where: { $0 != item.id }) {

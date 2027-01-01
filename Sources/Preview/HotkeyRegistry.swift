@@ -26,18 +26,26 @@ final class HotkeyRegistry {
 
     // The requested scope survives even when every navigation chord is occupied.
     private(set) var navigationEnabled = false
+    private var scratchpadNavigation = false
     private(set) var needsNavigationRetry = false
 
-    func updateNavigation(_ enabled: Bool, refresh: Bool = false, reserved: @autoclosure () -> Set<KeyChord>,
+    func updateNavigation(_ enabled: Bool, scratchpad: Bool = false, refresh: Bool = false, reserved: @autoclosure () -> Set<KeyChord>,
                           resolve: (Shortcut) -> Shortcut) -> Set<Command>? {
-        guard enabled != navigationEnabled || (enabled && refresh) else { return nil }
+        guard enabled != navigationEnabled || (enabled && (refresh || scratchpadNavigation != scratchpad)) else { return nil }
+        scratchpadNavigation = scratchpad
         navigationEnabled = enabled
         guard enabled else {
             needsNavigationRetry = false
             for binding in Shortcut.navigation { unregister(binding.command) }
             return []
         }
-        let missing = Shortcut.navigation.filter { !contains($0.command) }.map(resolve)
+        let bindings = Shortcut.navigation.filter { !scratchpad || ScratchpadNavigation.commands.contains($0.command) }
+        if scratchpad {
+            for binding in Shortcut.navigation where !ScratchpadNavigation.commands.contains(binding.command) {
+                unregister(binding.command)
+            }
+        }
+        let missing = bindings.filter { !contains($0.command) }.map(resolve)
         let blocked = reserved()
         let failed = register(missing, reserved: blocked)
         // System reservations only change when the keyboard configuration changes.

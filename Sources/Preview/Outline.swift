@@ -179,6 +179,24 @@ final class OutlinePanel: NSPanel {
         setFrame(bounds, display: false)
     }
 
+    // Keep the existing ring and stacking order during a free window drag.
+    // A translation needs no new artwork or corner lookup.
+    func followDrag(_ observed: CGRect, gap: CGFloat) {
+        guard let style = applied, let screen = screen,
+              let bounds = OutlineGeometry.bounds(observed, screen: screen.frame, width: style.width, gap: gap),
+              bounds != frame else { return }
+        if bounds.size == frame.size {
+            setFrameOrigin(bounds.origin)
+            // AppKit updates frame immediately but normally batches the actual
+            // WindowServer move until the next commit. Submit translations now.
+            CATransaction.flush()
+        } else {
+            setFrame(bounds, display: false)
+            outline.render(size: bounds.size, scale: style.scale, radii: style.radii,
+                           thickness: style.width, continuous: style.continuous, color: style.color)
+        }
+    }
+
     func followDivider(_ observed: CGRect) {
         guard let style = applied, let local = dividerCanvas?.sample(observed),
               let canvas = dividerCanvas else { return }

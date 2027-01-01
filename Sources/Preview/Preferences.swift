@@ -90,6 +90,28 @@ final class Preferences: ObservableObject {
         didSet { UserDefaults.standard.set(borderGap, forKey: "borderGap"); redraw?() }
     }
     var redraw: (() -> Void)?
+    var updateScratchpad: (() -> Void)?
+    @Published var scratchpadPinned = UserDefaults.standard.bool(forKey: "scratchpadPinned") {
+        didSet {
+            UserDefaults.standard.set(scratchpadPinned, forKey: "scratchpadPinned")
+            updateScratchpad?()
+        }
+    }
+    @Published var scratchpadAutoHideBar = UserDefaults.standard.object(forKey: "scratchpadAutoHideBar") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(scratchpadAutoHideBar, forKey: "scratchpadAutoHideBar")
+            updateScratchpad?()
+        }
+    }
+    @Published var scratchpadDim = UserDefaults.standard.object(forKey: "scratchpadDim") as? Double ?? 0.32 {
+        didSet {
+            UserDefaults.standard.set(scratchpadDim, forKey: "scratchpadDim")
+            updateScratchpad?()
+        }
+    }
+    @Published var scratchpadFavorites = UserDefaults.standard.stringArray(forKey: "scratchpadFavorites") ?? [] {
+        didSet { UserDefaults.standard.set(scratchpadFavorites, forKey: "scratchpadFavorites") }
+    }
     var quit: (() -> Void)?
     @Published var config = WorkspaceConfig()
     @Published var spaces: [SpaceInfo] = []

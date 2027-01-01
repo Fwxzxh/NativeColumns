@@ -70,9 +70,14 @@ final class ScratchpadButton: NSButton {
 
 final class ScratchpadBar: NSPanel {
     enum Action {
-        case select(pid_t), remove(pid_t), add(UInt32), move(pid_t, pid_t), arrange, hide
+        case select(pid_t), remove(pid_t), add(UInt32), move(pid_t, pid_t), arrange, hide, pin, favorite(String), terminal
     }
     var action: ((Action) -> Void)?
+    var favorites: () -> [String] = { [] }
+    private var pinned = false
+    private var autoHideBar = true
+    private let picker = ScratchpadPicker()
+    var picking: Bool { picker.isVisible }
     private let row = NSView()
     private let marker = NSView()
     private var members: [NSRunningApplication] = []
@@ -97,7 +102,7 @@ final class ScratchpadBar: NSPanel {
         hidesOnDeactivate = false
         animationBehavior = .none
         level = .floating
-        collectionBehavior = [.transient, .ignoresCycle, .moveToActiveSpace]
+        collectionBehavior = [.transient, .ignoresCycle, .canJoinAllSpaces]
         if #available(macOS 26, *) {
             let glass = NSGlassEffectView()
             glass.cornerRadius = 24
@@ -123,6 +128,7 @@ final class ScratchpadBar: NSPanel {
     func visibility(_ value: Double) {
         amount = value
         if value == 0 {
+            picker.closePicker()
             idle.cancel()
             if let monitor { NSEvent.removeMonitor(monitor) }
             monitor = nil
@@ -133,11 +139,15 @@ final class ScratchpadBar: NSPanel {
         }
     }
 
-    func present(_ apps: [NSRunningApplication], active: pid_t, animated: Bool) {
-        guard let screen = NSScreen.screens.first, !apps.isEmpty else { return }
+    func present(_ apps: [NSRunningApplication], active: pid_t?, animated: Bool,
+                 pinned: Bool = false, autoHideBar: Bool = true) {
+        guard let screen = NSScreen.screens.first else { return }
         animate = animated && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         let area = screen.visibleFrame
-        let rebuild = members != apps || frame.midX != area.midX.rounded() || frame.maxY != area.maxY - 10
+        let rebuild = self.pinned != pinned || self.autoHideBar != autoHideBar || row.subviews.count == 1
+            || members != apps || frame.midX != area.midX.rounded() || frame.maxY != area.maxY - 10
+        self.pinned = pinned
+        self.autoHideBar = autoHideBar
         members = apps
         if rebuild { build(in: area) }
         let changed = selected != active
@@ -153,19 +163,22 @@ final class ScratchpadBar: NSPanel {
                 }
             } else if rebuild || changed { marker.frame = target }
         } else { marker.isHidden = true }
-        if !isVisible {
+        let opening = !isVisible
+        if opening {
             tucked = false
             ignoresMouseEvents = false
             alphaValue = amount
             orderFrontRegardless()
         }
-        if changed || rebuild { reveal() }
+        if opening || changed || rebuild { reveal() }
     }
 
     private func reveal() {
         if let monitor { NSEvent.removeMonitor(monitor) }
         monitor = nil
         setTucked(false)
+        idle.cancel()
+        guard !members.isEmpty, autoHideBar else { return }
         idle.schedule(after: .seconds(3)) { [weak self] in
             guard let self, isVisible else { return }
             if frame.insetBy(dx: -6, dy: -10).contains(NSEvent.mouseLocation) { reveal(); return }
@@ -182,7 +195,7 @@ final class ScratchpadBar: NSPanel {
         tucked = hidden
         ignoresMouseEvents = hidden
         NSAnimationContext.runAnimationGroup { context in
-            context.duration = animate ? 0.16 : 0
+            context.duration = animate ? 0.11 : 0
             animator().alphaValue = hidden ? 0 : amount
         }
     }
@@ -225,8 +238,8 @@ final class ScratchpadBar: NSPanel {
         row.subviews.filter { $0 !== marker }.forEach { $0.removeFromSuperview() }
         tabs.removeAll()
         var x: CGFloat = 6
-        let compact = CGFloat(members.count) * (ScratchpadButton.maximumWidth + 4) > area.width - 140
-        let limit = max(1, Int((area.width - 140) / 44))
+        let compact = CGFloat(members.count) * (ScratchpadButton.maximumWidth + 4) > area.width - 180
+        let limit = max(1, Int((area.width - 180) / 44))
         for app in members.prefix(limit) {
             let pid = app.processIdentifier
             let name = app.localizedName ?? "App"
@@ -244,25 +257,50 @@ final class ScratchpadBar: NSPanel {
             tabs.append(b)
             x += b.frame.width + 4
         }
+        if members.isEmpty {
+            let label = NSTextField(labelWithString: "Escritorio flotante")
+            label.font = .systemFont(ofSize: 13, weight: .semibold)
+            label.sizeToFit()
+            label.setFrameOrigin(CGPoint(x: 18, y: round((48 - label.frame.height) / 2)))
+            row.addSubview(label)
+            x = label.frame.maxX + 10
+        }
         let divider = NSBox(frame: CGRect(x: x + 2, y: 14, width: 1, height: 20))
         divider.boxType = .separator
         row.addSubview(divider)
         x += 8
-        for (symbol, hint) in [("plus", "Añadir aplicación"), ("ellipsis", "Opciones del scratchpad")] {
+        let tools = [("plus", "Añadir aplicación"),
+                     (pinned ? "pin.fill" : "pin", pinned ? "Dejar de mantener abierto" : "Mantener abierto al cambiar de app"),
+                     ("ellipsis", "Opciones del scratchpad"), ("xmark", "Ocultar scratchpad")]
+        for (symbol, hint) in tools where symbol != "ellipsis" || !members.isEmpty {
             let b = button(icon: NSImage(systemSymbolName: symbol, accessibilityDescription: hint), hint: hint)
             b.frame = CGRect(x: x, y: 6, width: 34, height: 36)
+            if symbol == "pin.fill" { b.contentTintColor = .controlAccentColor }
             b.perform = { [weak self, weak b] in
                 guard let self, let b else { return }
+                if symbol == "xmark" { action?(.hide); return }
+                if symbol.hasPrefix("pin") { action?(.pin); return }
                 idle.cancel()
-                let menu = symbol == "plus" ? addMenu() : options()
+                if symbol == "plus" { openAddMenu(); return }
+                let menu = options()
                 menu.popUp(positioning: nil, at: NSPoint(x: 0, y: -5), in: b)
                 if isVisible { reveal() }
             }
             x += 34
         }
         let width = ceil((x + 6) / 2) * 2
-        setFrame(CGRect(x: area.midX.rounded() - width / 2, y: area.maxY - 58, width: width, height: 48), display: true)
+        setFrame(CGRect(x: area.midX.rounded() - width / 2, y: area.maxY - ScratchpadLayout.toolbarBottom, width: width, height: 48), display: true)
         row.frame = CGRect(origin: .zero, size: frame.size)
+    }
+
+    func openAddMenu() {
+        guard isVisible, !picker.isVisible else { return }
+        idle.cancel()
+        picker.present(choices: addChoices()) { [weak self] choice in
+            guard let self, isVisible else { return }
+            reveal()
+            if let choice { action?(choice) }
+        }
     }
 
     func showError(_ message: String) {
@@ -289,10 +327,14 @@ final class ScratchpadBar: NSPanel {
         return menu
     }
 
-    private func addMenu() -> NSMenu {
-        let menu = NSMenu()
-        menu.addItem(withTitle: "Se añaden todas las ventanas del proceso", action: nil, keyEquivalent: "")
+    private func addChoices() -> [ScratchpadChoice] {
+        var choices: [ScratchpadChoice] = []
         var seen = Set(members.map(\.processIdentifier))
+        for bundle in favorites() where !members.contains(where: { $0.bundleIdentifier == bundle }) {
+            guard let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) else { continue }
+            let image = NSWorkspace.shared.icon(forFile: url.path)
+            choices.append(.init(name: url.deletingPathExtension().lastPathComponent, detail: "Favorita", icon: image, action: .favorite(bundle)))
+        }
         let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0) as? [[String: Any]] ?? []
         for row in rows {
             guard row["kCGWindowLayer"] as? Int == 0, let pid = row["kCGWindowOwnerPID"] as? pid_t,
@@ -301,9 +343,12 @@ final class ScratchpadBar: NSPanel {
                   let ax = Window.elements(pid)[id],
                   attribute(ax, kAXSubroleAttribute) as? String == kAXStandardWindowSubrole else { continue }
             seen.insert(pid)
-            menu.addItem(item(app.localizedName ?? "App", .add(id), icon: icon(app, size: 18)))
+            choices.append(.init(name: app.localizedName ?? "App", detail: "En este escritorio", icon: app.icon, action: .add(id)))
         }
-        if menu.items.count == 1 { menu.addItem(withTitle: "Sin otras apps en este escritorio", action: nil, keyEquivalent: "") }
-        return menu
+        if members.isEmpty, let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: Scratchpad.bundle) {
+            choices.append(.init(name: "Nueva terminal de Ghostty", detail: "Sesión independiente",
+                                 icon: NSWorkspace.shared.icon(forFile: url.path), action: .terminal))
+        }
+        return choices
     }
 }

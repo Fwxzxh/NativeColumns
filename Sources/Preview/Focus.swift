@@ -47,6 +47,7 @@ final class FocusMonitor: NSObject {
     func setScrolling(_ moving: Bool) {
         scrolling = moving
         if moving {
+            setDragTarget(nil)
             missionOutline.stop()
             tabs.hide()
             pending?.cancel()
@@ -58,19 +59,27 @@ final class FocusMonitor: NSObject {
 
     private let controls = ControlPanel()
     private let menuAnimator = MenuAnimator()
+    var scratchpadApps: () -> [NSRunningApplication] = { [] }
     private var scratchpadActive = false
     private var menuDescription = "NativeColumns"
 
-    func setScratchpadVisibility(_ amount: Double) {
+    private var scratchpadEmpty = false
+
+    func setScratchpadVisibility(_ amount: Double, empty: Bool) {
         guard let button = status?.button else { return }
-        menuAnimator.setScratchpadVisibility(amount, on: button)
-        guard scratchpadActive != (amount > 0) else { return }
+        menuAnimator.setScratchpadVisibility(amount, on: button, empty: empty)
+        guard scratchpadActive != (amount > 0) || scratchpadEmpty != empty else { return }
+        scratchpadEmpty = empty
         scratchpadActive = amount > 0
+        setDragTarget(nil)
+        border.orderOut(nil)
         updateMenuHelp(button)
+        if controls.isVisible { refreshControls() }
+        schedule()
     }
 
     private func updateMenuHelp(_ button: NSStatusBarButton) {
-        let description = menuDescription + (scratchpadActive ? " · Scratchpad activo" : "")
+        let description = menuDescription + (scratchpadActive ? (scratchpadEmpty ? " · Scratchpad vacío" : " · Scratchpad activo") : "")
         let tip = description + "\nClic derecho para configurar · ⌥ clic para alternar modo"
         if button.toolTip != tip {
             button.toolTip = tip
@@ -274,7 +283,9 @@ final class FocusMonitor: NSObject {
                                trusted: trusted, available: desktop != nil, diagram: map,
                                columns: strip?.columnInfo ?? [], windows: items, focus: focus,
                                motionWarnings: EnhancedUI.shared.warnings(windows, diagram: map),
-                               message: message, accent: Color(nsColor: preferences.accent.color)) {
+                               message: message, accent: Color(nsColor: preferences.accent.color),
+                               scratchpadApps: scratchpadApps(), scratchpadActive: scratchpadActive,
+                               scratchpadPinned: preferences.scratchpadPinned) {
             [weak self, weak sender] action in
             guard let self, let sender else { return }
             switch action {
@@ -284,10 +295,22 @@ final class FocusMonitor: NSObject {
                     guard let self, let sender, desktop?.isCurrent == true else { return }
                     self.presentControls(sender, message: reason)
                 }
+            case .scratchpadAdd(let record):
+                guard let desktop, desktop.isCurrent,
+                      let live = try? Window.inventory(desktop), live.contains(where: { $0.1.matches(record) }) else {
+                    self.refreshControls()
+                    return
+                }
+                self.controls.dismiss()
+                Task { @MainActor [weak self, weak sender] in
+                    guard let self, let sender, desktop.isCurrent else { return }
+                    do { _ = try ActionPort.scratchpad?(.add, record.id) }
+                    catch { self.presentControls(sender, message: (error as? AgentError)?.message ?? "No se pudo añadir la app.") }
+                }
             case .command(let command):
                 let refreshPanel = command == .toggleFloating || command == .fullWidth
                 if !refreshPanel { self.controls.dismiss() }
-                if command != .quit && command != .navigator {
+                if command != .quit && command != .navigator && command != .scratchpad {
                     guard let desktop, desktop.isCurrent,
                           command == .toggleLayout || Window.focusedID() == focus else { NSSound.beep(); return }
                 }
@@ -387,6 +410,7 @@ final class FocusMonitor: NSObject {
     }
 
     @objc private func activated() {
+        setDragTarget(nil)
         border.finishDivider()
         refreshControls()
         border.orderOut(nil)
@@ -394,6 +418,7 @@ final class FocusMonitor: NSObject {
     }
 
     @objc private func changed(_ notification: Notification) {
+        setDragTarget(nil)
         if notification.name == NSWorkspace.activeSpaceDidChangeNotification {
             spaceOutline.begin()
             if let id = Desktop.currentID() { menuAnimator.confirmLanding(on: id) }
@@ -417,10 +442,18 @@ final class FocusMonitor: NSObject {
         if let observer { CFRunLoopRemoveSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes) }
         observer = nil
         pid = nil
-        guard let next, AXObserverCreate(next, { _,_,_,context in
+        guard let next, AXObserverCreate(next, { _,_,name,context in
             guard let context else { return }
             let monitor = Unmanaged<FocusMonitor>.fromOpaque(context).takeUnretainedValue()
-            MainActor.assumeIsolated { monitor.schedule() }
+            let geometry = name as String == kAXMovedNotification || name as String == kAXResizedNotification
+            MainActor.assumeIsolated {
+                if geometry && monitor.dragTarget != nil && NSEvent.pressedMouseButtons & 1 != 0 {
+                    monitor.dragEvent()
+                    // Leave the pending activation scan intact during a change of focus.
+                    if monitor.dragDisplay != nil || !monitor.border.isVisible { return }
+                }
+                monitor.schedule()
+            }
         }, &observer) == .success, let observer else { return }
         pid = next
         let app = AXUIElementCreateApplication(next)
@@ -440,6 +473,104 @@ final class FocusMonitor: NSObject {
         guard let value = attribute(root, kAXFocusedWindowAttribute),
               CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
         return (value as! AXUIElement)
+    }
+
+    nonisolated static func freeWindow(_ facts: WindowFacts, mode: WindowMode, tiledDesktop: Bool) -> Bool {
+        guard facts.layer == 0, facts.role == kAXWindowRole, facts.subrole == kAXStandardWindowSubrole,
+              !facts.modal, !facts.child, !facts.fullscreen, !facts.minimized, facts.movable != false else { return false }
+        return mode == .floating || (!tiledDesktop && mode == .tiled)
+    }
+
+    private var dragTarget: UInt32?
+    private var dragMonitor: Any?
+    private var dragDisplay: CADisplayLink?
+    private var dragID: UInt32?
+    private var lastDragFrame: CGRect?
+    private let dragSampler = DividerSampler()
+    private var lastDragMove: CFTimeInterval?
+
+
+    private func setDragTarget(_ id: UInt32?) {
+        guard dragTarget != id else { return }
+        dragTarget = id
+        stopDragTracking()
+        if let dragMonitor { NSEvent.removeMonitor(dragMonitor) }
+        dragMonitor = nil
+        guard id != nil else { return }
+        // Some apps send AXMoved only after the mouse is released.
+        dragMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.leftMouseDown, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
+            guard let self else { return }
+            if event.type == .leftMouseUp {
+                if dragDisplay != nil { sampleDrag() }
+            } else { dragEvent() }
+        }
+    }
+
+    private func dragEvent() {
+        if dragDisplay == nil { startDragTracking() }
+        else { sampleDrag() }
+    }
+
+    private func startDragTracking() {
+        guard dragDisplay == nil, let id = dragTarget, preferences.outline,
+              !scrolling, !overview.suspended, !scratchpadAnimating(), !border.trackingDivider,
+              border.isVisible, border.outlinedID == id, let screen = border.screen else { return }
+        let link = screen.displayLink(target: self, selector: #selector(sampleDrag))
+        let fps = Float(screen.maximumFramesPerSecond)
+        if fps > 60 {
+            link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: fps, preferred: fps)
+        }
+        dragID = id
+        dragDisplay = link
+        link.add(to: .main, forMode: .common)
+        sampleDrag()
+    }
+
+    private func stopDragTracking() {
+        stopDragBurst()
+        lastDragFrame = nil
+        dragDisplay?.invalidate()
+        dragDisplay = nil
+        dragID = nil
+    }
+
+    private func stopDragBurst() {
+        dragSampler.stop()
+        lastDragMove = nil
+    }
+
+    // The mouse event may arrive before the other process commits the move.
+    // Bridge that gap only during actual window motion. Never extrapolate
+    // from the cursor, which can overshoot on a reversal or a clamped edge.
+    private func followMovingWindow() {
+        let running = lastDragMove != nil
+        lastDragMove = CACurrentMediaTime()
+        guard !running, let screen = border.screen else { return }
+        dragSampler.start(refreshRate: screen.maximumFramesPerSecond) { [weak self] in
+            guard let self, let lastDragMove else { return }
+            if CACurrentMediaTime() - lastDragMove > 0.04 { stopDragBurst() }
+            else { sampleDrag() }
+        }
+    }
+
+    @objc private func sampleDrag() {
+        guard let id = dragID, border.isVisible, border.outlinedID == id,
+              !scrolling, !overview.suspended, !scratchpadAnimating(), !border.trackingDivider,
+              let rect = Window.serverBounds(id) else {
+            stopDragTracking()
+            schedule(after: 0)
+            return
+        }
+        let released = NSEvent.pressedMouseButtons & 1 == 0
+        if rect != lastDragFrame || released {
+            border.followDrag(rect, gap: CGFloat(preferences.borderGap))
+            if lastDragFrame != nil && !released { followMovingWindow() }
+            lastDragFrame = rect
+        }
+        if released {
+            stopDragTracking()
+            schedule(after: 0)
+        }
     }
 
     // Occlusion can arrive after the first part of a trackpad swipe. During
@@ -508,6 +639,11 @@ final class FocusMonitor: NSObject {
         let needsRows = overview.suspended || (desktop != nil && (preferences.outline || panel.isVisible || trusted))
         let rows = needsRows ? CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], 0)
             as? [[String: Any]] ?? [] : []
+        var nextDragTarget: UInt32?
+        defer {
+            setDragTarget(nextDragTarget)
+            if nextDragTarget != nil && NSEvent.pressedMouseButtons & 1 != 0 { startDragTracking() }
+        }
         let wasSuspended = overview.suspended
         if let screen = NSScreen.screens.first,
            overview.shouldHideBorder(rows: rows, screen: screen.frame.size, now: CACurrentMediaTime(),
@@ -599,7 +735,9 @@ final class FocusMonitor: NSObject {
                   let frame = CGRect(dictionaryRepresentation: dict),
                   frame.width > 0, frame.height > 0, frame.intersects(desktop.area)
             else { continue }
-            var result = Window.decision(app, ax, layer: layer, area: desktop.area, size: frame.size, id: id)
+            var facts: WindowFacts?
+            var result = Window.decision(app, ax, layer: layer, area: desktop.area, size: frame.size, id: id,
+                                         inspect: { facts = $0 })
             if result.mode == .tiled, let number = row["kCGWindowNumber"] as? UInt32, !desktop.contains(number) {
                 result = Decision(.ignored, "Ventana compartida entre escritorios")
             }
@@ -620,7 +758,12 @@ final class FocusMonitor: NSObject {
                       bounds.intersects(desktop.area) else { return nil }
                 return row["kCGWindowNumber"] as? UInt32
             })
-            if trusted, id != 0, strip?.showsFocusBorder(for: id, mode: result.mode, onScreen: visible) == true {
+            let freeWindow = scratchpadActive
+                ? !scratchpadEmpty && layer == 0 && scratchpadApps().contains(app)
+                : facts.map { Self.freeWindow($0, mode: result.mode, tiledDesktop: active) } == true
+            let showBorder = freeWindow || (!scratchpadActive &&
+                strip?.showsFocusBorder(for: id, mode: result.mode, onScreen: visible) == true)
+            if trusted, id != 0, showBorder {
                 // AX can briefly identify the previous Space's window before
                 // the manager has reconciled the destination layout.
                 guard predictedOrigin != desktop.id else { return }
@@ -629,6 +772,7 @@ final class FocusMonitor: NSObject {
                 let above = index > 0 ? rows[index - 1]["kCGWindowNumber"] as? UInt32 : nil
                 border.draw(frame, id: id, owner: owner, windowAbove: above, preferences: preferences,
                             restoring: wasSuspended, spaceArrival: phase == .arrival)
+                if freeWindow && border.isVisible { nextDragTarget = id }
             } else {
                 border.orderOut(nil)
             }

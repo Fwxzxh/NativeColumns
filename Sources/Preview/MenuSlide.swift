@@ -146,28 +146,38 @@ struct MenuMotion {
     private let viewport = CALayer()
     private let scratchpad = CALayer()
 
-    func setScratchpadVisibility(_ amount: Double, on button: NSStatusBarButton) {
+    private var scratchpadIcon: NSImage?
+    private var scratchpadEmpty: Bool?
+
+    func setScratchpadVisibility(_ amount: Double, on button: NSStatusBarButton, empty: Bool = true) {
         guard let parent = button.layer else { return }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        guard amount > 0 else { scratchpad.removeFromSuperlayer(); return }
+        guard amount > 0 else {
+            if scratchpadIcon != nil { button.image = image }
+            scratchpadIcon = nil
+            scratchpadEmpty = nil
+            scratchpad.removeFromSuperlayer()
+            return
+        }
+        if scratchpadEmpty != empty {
+            if viewport.superlayer != nil { stop(button) }
+            scratchpadEmpty = empty
+            let name = empty ? "square.stack.3d.up" : "square.stack.3d.up.fill"
+            scratchpadIcon = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 13, weight: .semibold))
+            button.image = scratchpadIcon
+        }
         if scratchpad.superlayer == nil {
-            scratchpad.backgroundColor = NSColor.controlAccentColor.cgColor
-            scratchpad.cornerRadius = 1.25
-            scratchpad.shadowColor = NSColor.black.cgColor
-            scratchpad.shadowOpacity = 0.32
-            scratchpad.shadowOffset = .zero
-            scratchpad.shadowRadius = 1
-            scratchpad.zPosition = 1
-            scratchpad.autoresizingMask = [.layerMinXMargin, .layerMaxXMargin,
-                                           button.isFlipped ? .layerMinYMargin : .layerMaxYMargin]
+            scratchpad.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.27).cgColor
+            scratchpad.borderColor = NSColor.controlAccentColor.withAlphaComponent(0.65).cgColor
+            scratchpad.borderWidth = 1
+            scratchpad.autoresizingMask = [.layerWidthSizable, .layerHeightSizable]
             parent.addSublayer(scratchpad)
         }
-        let width = 10 + 8 * amount
-        scratchpad.frame = CGRect(x: parent.bounds.midX - width / 2,
-                                  y: button.isFlipped ? parent.bounds.maxY - 4 : 1.5,
-                                  width: width, height: 2.5)
+        scratchpad.frame = parent.bounds.insetBy(dx: 7 - 4 * amount, dy: 2)
+        scratchpad.cornerRadius = scratchpad.bounds.height / 2
         scratchpad.opacity = Float(amount)
     }
 
@@ -292,6 +302,11 @@ struct MenuMotion {
         let visibilityChanged = self.title.isEmpty != title.isEmpty
         self.image = image
         self.title = title
+        if let scratchpadIcon {
+            button.image = scratchpadIcon
+            button.title = title
+            return
+        }
         // Refresh the incoming bitmap without restarting its motion or the roll.
         if motion.unified, animate, !visibilityChanged, viewport.superlayer != nil,
            let current, previous?.id == current.id {

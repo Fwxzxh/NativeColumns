@@ -1,5 +1,6 @@
 import Columns
 import SwiftUI
+import UniformTypeIdentifiers
 
 enum SectionName: String, CaseIterable {
     case overview = "General"
@@ -7,6 +8,7 @@ enum SectionName: String, CaseIterable {
     case rules = "Reglas"
     case gaps = "Márgenes"
     case style = "Apariencia"
+    case scratchpad = "Scratchpad"
     case keys = "Atajos"
     case access = "Permisos"
     var symbol: String {
@@ -16,6 +18,7 @@ enum SectionName: String, CaseIterable {
         case .rules: "list.bullet.rectangle"
         case .gaps: "rectangle.inset.filled"
         case .style: "paintpalette"
+        case .scratchpad: "square.stack.3d.up"
         case .keys: "keyboard"
         case .access: "hand.raised"
         }
@@ -93,6 +96,7 @@ struct SettingsView: View {
                             case .rules: RuleControls(model: model)
                             case .gaps: GapControls(model: model)
                             case .style: appearance
+                            case .scratchpad: scratchpad
                             case .keys: EmptyView()
                             case .access: permissions
                             }
@@ -102,6 +106,48 @@ struct SettingsView: View {
             }.padding(22).frame(maxWidth: .infinity)
         }.frame(width: 610, height: 480)
             .background(Color(nsColor: .windowBackgroundColor))
+    }
+
+    @ViewBuilder private var scratchpad: some View {
+        SettingsGroup("Escritorio flotante") {
+            Text("Abre y oculta el scratchpad con \(model.keyboard.label(.scratchpad)). Si está vacío, elige una app con +.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Toggle("Mantener abierto al cambiar de app", isOn: $model.scratchpadPinned)
+            Toggle("Ocultar la barra tras 3 segundos", isOn: $model.scratchpadAutoHideBar)
+            HStack {
+                Text("Oscurecer fondo")
+                Slider(value: $model.scratchpadDim, in: 0.1...0.7, step: 0.01)
+                    .accessibilityLabel("Oscurecer fondo")
+                Text(model.scratchpadDim, format: .percent.precision(.fractionLength(0)))
+                    .monospacedDigit().frame(width: 43)
+            }
+        }.toggleStyle(.switch).controlSize(.small)
+        SettingsGroup("Apps favoritas") {
+            Text("Aparecen en el menú +. Solo se abren cuando las eliges. Al añadir una app se comparten todas las ventanas de su proceso.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            ForEach(model.scratchpadFavorites, id: \.self) { bundle in
+                HStack {
+                    if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundle) {
+                        Image(nsImage: NSWorkspace.shared.icon(forFile: url.path)).resizable().frame(width: 24, height: 24)
+                        Text(url.deletingPathExtension().lastPathComponent)
+                    } else { Text(bundle) }
+                    Spacer()
+                    Button { model.scratchpadFavorites.removeAll { $0 == bundle } } label: {
+                        Image(systemName: "minus.circle")
+                    }.buttonStyle(.plain).help("Quitar de favoritas")
+                }
+            }
+            Button("Añadir favorita…") {
+                let picker = NSOpenPanel()
+                picker.allowedContentTypes = [.application]
+                picker.directoryURL = URL(fileURLWithPath: "/Applications")
+                picker.begin { response in
+                    guard response == .OK, let url = picker.url, let id = Bundle(url: url)?.bundleIdentifier,
+                          id != Bundle.main.bundleIdentifier, !model.scratchpadFavorites.contains(id) else { return }
+                    model.scratchpadFavorites.append(id)
+                }
+            }
+        }
     }
 
     @ViewBuilder private var overview: some View {

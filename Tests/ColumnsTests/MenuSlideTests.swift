@@ -508,8 +508,10 @@ func rapidLandingsIgnoreOldConfirmationAndUseLiveTiming() async throws {
         animator.setScratchpadVisibility(0.5, on: button)
         let marker = try #require(parent.sublayers?.first { !original.contains($0) })
         #expect(marker.opacity == 0.5)
+        let outline = try #require(button.image)
         let initialWidth = marker.bounds.width
-        animator.setScratchpadVisibility(1, on: button)
+        animator.setScratchpadVisibility(1, on: button, empty: false)
+        #expect(button.image != nil && button.image !== outline)
         #expect(marker.bounds.width > initialWidth)
         #expect(marker.frame.midX == parent.bounds.midX)
         #expect(parent.bounds.contains(marker.frame))
@@ -517,6 +519,7 @@ func rapidLandingsIgnoreOldConfirmationAndUseLiveTiming() async throws {
         #expect(button.title == (width == 38 ? "" : "4"))
         animator.setScratchpadVisibility(0, on: button)
         #expect(marker.superlayer == nil)
+        #expect(button.image == nil)
     }
 }
 

@@ -9,7 +9,7 @@ struct ScratchpadTransition {
     var target: Double { opening ? 1 : 0 }
 
     func duration(speed: Double) -> TimeInterval {
-        0.23 * max(0.35, abs(target - from)) / speed
+        0.15 * max(0.35, abs(target - from)) / speed
     }
 
     func value(at progress: Double) -> Double {
@@ -46,6 +46,7 @@ final class ScratchpadMotion: NSObject {
     private var tracks: [Track] = []
     private var distance: CGFloat = 0
     private var link: CADisplayLink?
+    private let deadline = DeferredWork()
     private var start: CFTimeInterval = 0
     private var duration: Double = 0
     private var transition = ScratchpadTransition(from: 0, opening: true)
@@ -54,10 +55,18 @@ final class ScratchpadMotion: NSObject {
     private let shade = ScratchpadShade()
     var onVisibility: ((Double) -> Void)?
 
+    var shadeEmpty: Bool { shade.empty }
     var shadeVisible: Bool { shade.isVisible }
 
-    func showShade(below id: UInt32) {
-        shade.show(below: id)
+    var dim = 0.32
+    func configureEmpty(add: @escaping () -> Void, dismiss: @escaping () -> Void) {
+        shade.onAdd = add
+        shade.onDismiss = dismiss
+    }
+
+    func showShade(below id: UInt32?) {
+        shade.alphaValue = amount
+        shade.show(below: id, dim: dim)
         onVisibility?(amount)
     }
 
@@ -80,6 +89,8 @@ final class ScratchpadMotion: NSObject {
         }
         if !reversing {
             amount = opening ? 0 : 1
+        }
+        if !reversing && !windows.isEmpty {
             // Individual queries omit hidden windows. Read the whole group in one snapshot.
             let rows = CGWindowListCopyWindowInfo(.optionAll, 0) as? [[String: Any]] ?? []
             let frames = windows.compactMap { window -> CGRect? in
@@ -104,6 +115,10 @@ final class ScratchpadMotion: NSObject {
         }
         link = display
         display.add(to: .main, forMode: .common)
+        // A sleeping display can suspend ticks indefinitely, even mid-transition.
+        deadline.schedule(after: .milliseconds(Int(duration * 1000) + 100)) { [weak self] in
+            self?.finish(visible: opening)
+        }
     }
 
     @objc private func tick(_ display: CADisplayLink) {
@@ -120,7 +135,7 @@ final class ScratchpadMotion: NSObject {
 
     private func apply(_ value: Double, asynchronous: Bool = false) {
         amount = value
-        shade.alphaValue = 0.12 * value
+        shade.alphaValue = value
         if shade.isVisible { onVisibility?(value) }
         // Stop driving a window as soon as the user starts dragging it.
         if NSEvent.pressedMouseButtons & 1 != 0 {
@@ -165,6 +180,7 @@ final class ScratchpadMotion: NSObject {
     }
 
     private func finish(visible: Bool) {
+        deadline.cancel()
         link?.invalidate()
         link = nil
         let done = completion

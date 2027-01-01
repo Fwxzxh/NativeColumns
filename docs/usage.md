@@ -124,29 +124,55 @@ windows on one desktop before adding it. To return the application to the curren
 desktop, focus it and press **⌃⌥⇧S** again.
 
 **⌃⌥S** shows or hides the group. **⌃⌥N** switches focus within it.
+When the scratchpad has focus and contains two or more apps, the desktop navigation bindings
+apply to its apps, including your customized shortcuts. **⌥←/→/↑/↓** follows
+window positions, **⌥Tab** returns to the previous app, and **⌥Home/End** jumps
+to the first or last app in the bar. **⌥⇧←/→** reorders the bar. **⌃⌥⇧←/→**
+and **⌥⇧↑/↓** swap neighbors in the indicated direction. The scratchpad has no
+column groups. With a single app, navigation keys remain available for editing.
 The floating bar at the top lets you click to focus, drag to reorder, or right-click
 to return an app to the current desktop. Use + to add an app visible on this desktop
-and … to arrange or hide the group. After three seconds, move the pointer to the
-top center of the desktop to reveal the bar again.
-Changing focus to another regular app hides the group without ending the sessions.
-An accent line under the menu bar item indicates the scratchpad is active.
-A translucent shade behind the windows lets clicks through. The group slides up
+and … to arrange or hide the group. When auto-hide is enabled, the bar
+tucks away after three seconds. Move the pointer to the top center to reveal it again.
+The pin keeps the group open when you switch apps. The × button hides it.
+By default, changing focus to another regular app hides the group without ending the sessions.
+While the scratchpad is open, the menu bar replaces the diagram with a stack icon.
+An outline indicates an empty scratchpad and a filled stack indicates apps are present.
+With apps present, a translucent shade behind the windows lets clicks through. The group slides up
 by at most 22 points as the shade fades in. Toggle again to reverse the motion.
 The transition follows the configured speed and skips animation with Reduce
 Motion or the Instant style.
 
-Adding a member or pressing **⌃⌥R** centers the windows with an 18-point gap.
-Ghostty can shrink to fit beside fixed-size windows. iPhone Mirroring and other
-apps keep their native sizes. Drag or resize windows freely. Reopening the group
-preserves your changes. Windows can overlap when space runs out.
+Adding a member or pressing **⌃⌥R** places windows side by side with an
+18-point gap. If needed, resizable windows share the reduction in width
+according to how much room each has above its minimum. Windows wrap into rows
+when their minimum widths cannot fit together. Fixed-size windows keep their
+size. Overlap is still possible if the minimum sizes exceed the available area.
+
+You can move and resize windows freely. Reopening preserves their arrangement
+unless one window covers at least 65% of the smaller window, in which case
+the scratchpad arranges the group again. When windows are stacked at the same
+horizontal center, **⌥←/→** follows the order in the toolbar.
 
 Membership survives a manager restart and ends when the app quits. If the
-scratchpad is empty, **⌃⌥S** starts a dedicated Ghostty instance. No Quick
-Terminal binding is required.
+scratchpad is empty, **⌃⌥S** opens a dimmed desktop with the toolbar and
+**Añadir aplicación**. Press Return or click **+** to open the centered app picker.
+Type to filter, use ↑ and ↓ to select, and press Return to add an app.
+Escape or a click outside returns to the scratchpad. Press Escape again to close
+the empty desktop. Ghostty starts only if you choose **Nueva terminal de Ghostty**
+from **+**. The empty toolbar stays visible.
+
+In **Ajustes → Scratchpad**, adjust the background dimming, pin the desktop,
+change toolbar auto-hide, and choose favorite apps. Favorites persist across
+launches and appear in **+**. Choosing one opens it or uses its existing window
+on this desktop. Adding an app still affects the entire process.
+
+The menu bar panel shows the scratchpad and its app icons. Click the row to
+toggle it. Drop a window on the row or use its context menu to add its app.
 
 The installed CLI accepts `scratchpad show|hide|toggle|assign|next|arrange|status`.
 Use `scratchpad add ID` to include a standard window by its WindowServer ID.
-Launch and hiding are asynchronous. Use `scratchpad status` to check the result.
+Launch and hiding are asynchronous. Use `scratchpad status` to check the result. An empty scratchpad reports `empty_open` while visible and `empty` when closed.
 Space assignment uses optional private SkyLight functions and checks the resulting
 window membership. Full-screen Spaces are outside the supported desktop list.
 
@@ -293,7 +319,7 @@ To see the name and title, use **Ajustes** to enable Accessibility:
 
 The icon shares the bundle URL of the running app. **Verificar de nuevo** checks access and updates focus. The timestamp shows the latest manual check, panel opening, or detected permission change.
 
-The focus border requires Accessibility access. It appears only on a focused tiled window with at least two windows in the same tiled layout in that Space. Stacked rows count. The border disappears during scrolling, on unmanaged or unsupported desktops, in full screen, and on windows in other layers. You can disable the border or choose from five colors and thicknesses from 1 to 5 pt.
+The focus border requires Accessibility access. On tiled windows it appears when at least two windows share the tiled layout. Stacked rows count. Standard floating windows, including those detached from a tiled layout, use the same live drag tracking as the scratchpad. The border disappears during scrolling, on unsupported desktops, in full screen, and on windows in other layers. You can disable the border or choose from five colors and thicknesses from 1 to 5 pt.
 
 You can close the panel without quitting the app. To reopen it, right-click the menu bar icon, press ⌃ ⌥ , or reopen NativeColumns in Finder.
 

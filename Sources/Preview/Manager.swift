@@ -11,8 +11,11 @@ final class Manager: NSObject, ApplicationRuntime {
 
     private var keyboard: KeyboardModel { monitor.preferences.keyboard }
     private let hotkeys = HotkeyRegistry()
-    private lazy var scratchpad = Scratchpad(preferences: monitor.preferences, visibility: { [weak self] amount in
-        self?.monitor.setScratchpadVisibility(amount)
+    private var desktopNavigation = false
+    // nil delegates to the desktop. An empty or single-app scratchpad needs no arrows.
+    private var scratchpadNavigation: Bool?
+    private lazy var scratchpad = Scratchpad(preferences: monitor.preferences, visibility: { [weak self] amount, empty in
+        self?.monitor.setScratchpadVisibility(amount, empty: empty)
     }) { [weak self] window in
         self?.activateWindow(window, reason: "scratchpad")
     }
@@ -110,6 +113,11 @@ final class Manager: NSObject, ApplicationRuntime {
         catch { throw .journal }
         guard registerKeys() else { throw .hotkeys }
         requestQuit = onQuit
+        scratchpad.navigationChanged = { [weak self] enabled in
+            guard let self, scratchpadNavigation != enabled else { return }
+            scratchpadNavigation = enabled
+            updateNavigation()
+        }
         dividers.enabled = { [weak self] in
             guard let self else { return false }
             return !animation.isRunning && !movingWindow && spaceSync == nil && !scratchpad.animating
@@ -244,6 +252,7 @@ final class Manager: NSObject, ApplicationRuntime {
         }
         PasskeyCapture.shared.navigating = { [weak self] in self?.animation.navigation != nil }
         PasskeyCapture.shared.start()
+        monitor.scratchpadApps = { [weak self] in self?.scratchpad.apps ?? [] }
         monitor.scratchpadAnimating = { [weak self] in self?.scratchpad.animating == true }
         monitor.start()
         scratchpad.refreshShade()
@@ -261,7 +270,7 @@ final class Manager: NSObject, ApplicationRuntime {
             let manager = Unmanaged<Manager>.fromOpaque(context).takeUnretainedValue()
             if hot.signature == HotkeyRegistry.sendSignature, let target = SpaceTarget(rawValue: Int(hot.id)) {
                 MainActor.assumeIsolated {
-                    guard manager.hotkeys.canSend(target) else { return }
+                    guard manager.scratchpadNavigation == nil, manager.hotkeys.canSend(target) else { return }
                     manager.sendWindow(target)
                 }
                 return noErr
@@ -271,6 +280,14 @@ final class Manager: NSObject, ApplicationRuntime {
             let received = ProcessInfo.processInfo.systemUptime
             let timestamp = received - max(0, GetCurrentEventTime() - GetEventTime(event))
             MainActor.assumeIsolated {
+                if manager.scratchpadNavigation != nil {
+                    if ScratchpadNavigation.commands.contains(command) {
+                        manager.scratchpad.navigate(command)
+                        return
+                    }
+                    if Shortcut.navigation.contains(where: { $0.command == command }) ||
+                        [.tile, .restore, .toggleLayout, .toggleFloating, .navigator].contains(command) { return }
+                }
                 if command == .left || command == .right {
                     manager.arrow(command, event: timestamp, received: received)
                 } else { manager.run(command) }
@@ -301,11 +318,17 @@ final class Manager: NSObject, ApplicationRuntime {
     }
 
     func navigation(_ enabled: Bool, refresh: Bool = false) {
+        desktopNavigation = enabled
+        updateNavigation(refresh: refresh)
+    }
+
+    private func updateNavigation(refresh: Bool = false) {
+        let enabled = scratchpadNavigation ?? desktopNavigation
         if !enabled {
             arrowFocus.cancel()
             animation.navigation = nil
         }
-        guard let failed = hotkeys.updateNavigation(enabled, refresh: refresh, reserved: keyboard.system.reserved,
+        guard let failed = hotkeys.updateNavigation(enabled, scratchpad: scratchpadNavigation == true, refresh: refresh, reserved: keyboard.system.reserved,
                                                     resolve: { keyboard.resolved($0) }) else { return }
         if enabled { publishConflicts(failed, for: Shortcut.navigation) }
         if monitor.preferences.unavailable != failed.count { monitor.preferences.unavailable = failed.count }
@@ -939,7 +962,7 @@ extension Manager {
     private func refreshKeyboard(force: Bool) {
         let next = NativeKeys.read()
         guard force || next != keyboard.system else {
-            if hotkeys.needsNavigationRetry { navigation(true, refresh: true) }
+            if hotkeys.needsNavigationRetry { updateNavigation(refresh: true) }
             return
         }
         let floatingKey = hotkeys.contains(.toggleFloating) || monitor.preferences.managed
@@ -948,7 +971,7 @@ extension Manager {
         for key in reserved { hotkeys.unregister(key.command) }
         keyboard.conflicts = Set(reserved.map(\.command))
         _ = register(Shortcut.global)
-        if hotkeys.navigationEnabled { navigation(true, refresh: true) }
+        if hotkeys.navigationEnabled { updateNavigation(refresh: true) }
         if floatingKey { _ = register(Shortcut.floating) }
         updateSendKeys()
     }
