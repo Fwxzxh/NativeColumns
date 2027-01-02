@@ -10,6 +10,27 @@ enum MenuSlide: Equatable {
         self = current.number > previous.number ? .fromRight : .fromLeft
     }
 
+    static let rapidKey = "NativeColumns.rapidSpace"
+
+    // The button already displays the current Space. Add a small directional
+    // offset to it without retaining or replaying the previous bitmap.
+    func rapidAnimation() -> CAAnimationGroup {
+        let shift = CABasicAnimation(keyPath: "transform.translation.x")
+        shift.fromValue = self == .fromRight ? 4.0 : -4.0
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = -0.32
+        let group = CAAnimationGroup()
+        group.duration = 0.14
+        group.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        for part in [shift, fade] {
+            part.isAdditive = true
+            part.toValue = 0.0
+            part.duration = group.duration
+        }
+        group.animations = [shift, fade]
+        return group
+    }
+
     static func duration(style: MotionStyle, speed: Double) -> Double {
         (style == .smooth ? 0.38 : 0.35) / min(1.5, max(0.5, speed))
     }
@@ -166,6 +187,7 @@ struct MenuMotion {
         if scratchpadEmpty != empty {
             focusMotion.cancel()
             if viewport.superlayer != nil { stop(button) }
+            parent.removeAnimation(forKey: MenuSlide.rapidKey)
             scratchpadEmpty = empty
             let name = empty ? "square.stack.3d.up" : "square.stack.3d.up.fill"
             scratchpadIcon = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
@@ -212,8 +234,32 @@ struct MenuMotion {
     }
 
     private weak var incomingDiagram: CALayer?
+    private let incomingFocus = MenuIndicatorMotion()
+    private var focusDeadline: CFTimeInterval = 0
+
+    private func finishSlide(_ button: NSStatusBarButton, token: Int) {
+        guard generation == token else { return }
+        let remaining = focusDeadline - CACurrentMediaTime()
+        guard remaining > 0 else { stop(button); return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + remaining) { [weak self, weak button] in
+            if let button { self?.finishSlide(button, token: token) }
+        }
+    }
+
     private var generation = 0
     private var pendingLanding: (space: UInt64, start: () -> Void)?
+
+    // Invalidate retries immediately, but keep AppKit work out of the key tap.
+    func supersedePendingLanding(_ button: NSStatusBarButton) {
+        guard let incomingDiagram, incomingDiagram.animation(forKey: "position.x") == nil else { return }
+        pendingLanding = nil
+        generation += 1
+        let token = generation
+        DispatchQueue.main.async { [weak self, weak button] in
+            guard let self, let button, self.generation == token else { return }
+            self.settleSpaceChange(button)
+        }
+    }
 
     func confirmLanding(on space: UInt64) {
         guard let pendingLanding, pendingLanding.space == space else { return }
@@ -224,14 +270,19 @@ struct MenuMotion {
     // Mission Control can hide the status window and keep the main thread
     // busy after the Space notification. Start the clock only once we can draw.
     private func presentLanding(_ token: Int, in window: NSWindow?, earliest: CFTimeInterval,
-                                start: @escaping @MainActor () -> Void) {
+                                wasVisible: Bool = false, start: @escaping @MainActor () -> Void) {
         guard generation == token else { return }
         let now = CACurrentMediaTime()
         let hidden = window?.occlusionState.contains(.visible) == false
-        if now < earliest || (hidden && now < earliest + 0.5) {
+        // Occlusion notifications can trail the Space change. Recheck on
+        // the next refresh before starting either animation's clock.
+        let ready = now >= earliest && !hidden
+        // Even after a late wake, allow queued shortcuts to supersede this
+        // landing before the first visible frame. Bound hidden-window retries.
+        if now < earliest || (ready && !wasVisible) || (hidden && now < earliest + 0.5) {
             let delay = now < earliest ? earliest - now : 1.0 / 60
             DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self, weak window] in
-                self?.presentLanding(token, in: window, earliest: earliest, start: start)
+                self?.presentLanding(token, in: window, earliest: earliest, wasVisible: ready, start: start)
             }
             return
         }
@@ -250,7 +301,20 @@ struct MenuMotion {
         button.image = NSImage(size: size, flipped: false) { _ in true }
     }
 
+    var spaceChangeActive: Bool { viewport.superlayer != nil }
+
+    func settleSpaceChange(_ button: NSStatusBarButton) {
+        guard viewport.superlayer != nil else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        stop(button)
+        CATransaction.commit()
+    }
+
     private func stop(_ button: NSStatusBarButton) {
+        incomingFocus.cancel()
+        incomingDiagram = nil
+        focusDeadline = 0
         pendingLanding = nil
         generation += 1
         viewport.removeFromSuperlayer()
@@ -292,7 +356,7 @@ struct MenuMotion {
     func update(_ button: NSStatusBarButton, image: NSImage?, title: String,
                 previous: SpaceInfo?, current: SpaceInfo?, layoutChanged: Bool,
                 style: MotionStyle, speed: Double, reduceMotion: Bool, floating: Bool,
-                arrival: CFTimeInterval? = nil, fromGlyph: MenuGlyph? = nil,
+                arrival: CFTimeInterval? = nil, pace: MenuPace = .full, fromGlyph: MenuGlyph? = nil,
                 toGlyph: MenuGlyph? = nil, scrollTiming: Timing? = nil) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -300,7 +364,8 @@ struct MenuMotion {
         let direction = MenuSlide(previous: previous, current: current)
         let parent = button.layer
         let animate = !reduceMotion && style != .instant && parent != nil
-        let old = !(motion.unified && motion.landingOnly) && animate && direction != nil && viewport.superlayer == nil ? snapshot(button) : nil
+        if direction != nil || !animate { parent?.removeAnimation(forKey: MenuSlide.rapidKey) }
+        let old = pace != .short && !(motion.unified && motion.landingOnly) && animate && direction != nil && viewport.superlayer == nil ? snapshot(button) : nil
         let previousImage = self.image
         let previousTitle = self.title
         let visibilityChanged = self.title.isEmpty != title.isEmpty
@@ -320,12 +385,33 @@ struct MenuMotion {
             button.title = title
             return
         }
+        if pace == .short, let direction {
+            parent?.removeAnimation(forKey: kCATransition)
+            stop(button)
+            if animate, let parent {
+                let animation = direction.rapidAnimation()
+                animation.beginTime = parent.convertTime(CACurrentMediaTime(), from: nil)
+                parent.add(animation, forKey: MenuSlide.rapidKey)
+            }
+            return
+        }
         // Refresh the incoming bitmap without restarting its motion or the roll.
         if motion.unified, animate, !visibilityChanged, viewport.superlayer != nil,
            let current, previous?.id == current.id {
             if let incomingDiagram, previousTitle == title, previousImage?.size == image?.size {
                 button.image = image
                 button.title = title
+                // Space reconciliation can change the predicted focus. Only
+                // animate an actual column move inside the incoming diagram.
+                if !layoutChanged, let scrollTiming, let fromGlyph, let toGlyph, let image,
+                   fromGlyph.compact == toGlyph.compact,
+                   incomingFocus.move(button, from: fromGlyph, to: toGlyph, final: image,
+                                      timing: scrollTiming, following: true, inside: incomingDiagram) {
+                    focusDeadline = CACurrentMediaTime() + scrollTiming.duration
+                } else {
+                    incomingFocus.cancel()
+                    focusDeadline = 0
+                }
                 if let updated = snapshot(button, splitNumber: true),
                    updated.diagram.bounds == incomingDiagram.bounds {
                     incomingDiagram.contents = updated.diagram.contents
@@ -363,6 +449,7 @@ struct MenuMotion {
         let landing = motion.unified && motion.landingOnly
         var source: MenuFrame?
         if landing {
+            // Keep a single complete Space as the source, even mid-roll.
             button.image = previousImage
             button.title = previousTitle
             source = snapshot(button, splitNumber: true)
@@ -384,11 +471,13 @@ struct MenuMotion {
         let finish: () -> Void = { [weak self, weak button] in
             DispatchQueue.main.async {
                 guard let self, let button, self.generation == token else { return }
-                self.stop(button)
+                self.finishSlide(button, token: token)
             }
         }
-        let duration = MenuSlide.duration(style: style, speed: speed) * motion.diagramMS / 350
+        let duration = pace.duration(full: MenuSlide.duration(style: style, speed: speed) * motion.diagramMS / 350)
         if landing, let source {
+            incomingFocus.cancel()
+            focusDeadline = 0
             diagram.clear()
             button.displayIfNeeded()
             let card = CALayer()
@@ -404,7 +493,7 @@ struct MenuMotion {
             lane.frame = CGRect(x: divider, y: 0,
                                 width: width, height: fresh.size.height)
             card.addSublayer(lane)
-            let distance = (width + 2) * (direction == .fromRight ? 1 : -1)
+            let distance = pace.interpolate(from: 4, to: width + 2) * (direction == .fromRight ? 1 : -1)
             incomingDiagram = fresh.diagram
             let diagrams = [source.diagram, fresh.diagram]
             for part in diagrams {
@@ -422,22 +511,41 @@ struct MenuMotion {
                 clip.frame = CGRect(x: divider - digitWidth, y: floor((fresh.size.height - height) / 2),
                                     width: digitWidth, height: height)
                 card.addSublayer(clip)
-                let delta = direction == .fromRight ? height : -height
+                let delta = pace.weight * (direction == .fromRight ? height : -height)
                 outgoing.position = CGPoint(x: digitWidth - outgoing.bounds.midX, y: height / 2)
                 incoming.position = CGPoint(x: digitWidth - incoming.bounds.midX, y: height / 2 + delta)
                 digits = [outgoing, incoming]
                 for digit in digits { clip.addSublayer(digit) }
             }
             let easing = CAMediaTimingFunction(controlPoints: 0.20, 0.34, Float(motion.landingBraking), 1)
-            let rollDelay = Double(motion.timing.rollDelayMS) / 1000 / min(1.5, max(0.5, speed))
-            let rollDistance: CGFloat = direction == .fromRight ? -16 : 16
-            let marginSeconds = Double(motion.timing.delayMS) / 1000
-            let rollDuration = Double(motion.timing.rollMS) / 1000 / min(1.5, max(0.5, speed))
+            let rollDelay = pace.weight * Double(motion.timing.rollDelayMS) / 1000 / min(1.5, max(0.5, speed))
+            let rollDistance = pace.weight * (direction == .fromRight ? -16 : 16)
+            let marginSeconds = pace.weight * Double(motion.timing.delayMS) / 1000
+            let fullRoll = Double(motion.timing.rollMS) / 1000 / min(1.5, max(0.5, speed))
+            let rollDuration = pace.duration(full: fullRoll)
             let start: @MainActor () -> Void = {
                 CATransaction.begin()
                 CATransaction.setCompletionBlock(finish)
                 let earliest = CACurrentMediaTime()
+                // Shorter tracks overlap. Fade the two bitmaps in place
+                // instead of leaving a second digit or column at the edge.
+                func blend(_ layer: CALayer, incoming: Bool, delay: Double, length: Double) {
+                    guard pace != .full else { return }
+                    let fade = CABasicAnimation(keyPath: "opacity")
+                    fade.fromValue = incoming ? 0.68 * (1 - pace.weight) : pace.weight
+                    fade.toValue = incoming ? 1.0 : 0.0
+                    // Only fade during the overlapping portion of the trip.
+                    let span = length * (1 - pace.weight)
+                    let offset = incoming ? 0 : length - span
+                    fade.beginTime = layer.convertTime(earliest + delay + offset, from: nil)
+                    fade.duration = span
+                    fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
+                    fade.fillMode = .both
+                    fade.isRemovedOnCompletion = false
+                    layer.add(fade, forKey: "opacity")
+                }
                 for part in diagrams {
+                    blend(part, incoming: part === fresh.diagram, delay: 0, length: duration)
                     let glide = CABasicAnimation(keyPath: "position.x")
                     glide.fromValue = part.position.x
                     glide.toValue = part.position.x - distance
@@ -449,6 +557,7 @@ struct MenuMotion {
                     part.add(glide, forKey: "position.x")
                 }
                 for digit in digits {
+                    blend(digit, incoming: digit === fresh.number, delay: rollDelay, length: rollDuration)
                     let roll = CABasicAnimation(keyPath: "position.y")
                     roll.fromValue = digit.position.y
                     roll.toValue = digit.position.y + rollDistance
@@ -471,6 +580,10 @@ struct MenuMotion {
                     guard let self, self.generation == token else { return }
                     self.confirmLanding(on: current.id)
                 }
+            } else if pace != .full {
+                // The Space is already current. Never enqueue a burst behind
+                // visibility retries belonging to a previous shortcut.
+                start()
             } else {
                 presentLanding(token, in: button.window, earliest: CACurrentMediaTime(), start: start)
             }

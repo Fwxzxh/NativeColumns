@@ -574,6 +574,10 @@ func observedSpaceSwitchesAnimateWithoutPrediction() async throws {
             let card = try #require(button.layer?.sublayers?.last?.sublayers?.first?.sublayers?.first)
             let icon = try #require(card.sublayers?.first?.sublayers?.last)
             let digit = try #require(card.sublayers?.last?.sublayers?.last)
+            // A Space notification alone cannot start the clocks until
+            // the status window has had a chance to report occlusion.
+            #expect(icon.animation(forKey: "position.x") == nil)
+            #expect(digit.animation(forKey: "position.y") == nil)
             try await waitForMenuSlide(icon)
             let glide = try #require(icon.animation(forKey: "position.x") as? CABasicAnimation)
             let start = try #require(glide.fromValue as? Double)
@@ -587,9 +591,83 @@ func observedSpaceSwitchesAnimateWithoutPrediction() async throws {
 }
 
 // A newly created status item can initially be occluded.
-@MainActor private func waitForMenuSlide(_ layer: CALayer) async throws {
+@MainActor func waitForMenuSlide(_ layer: CALayer) async throws {
     for _ in 0..<80 {
         if layer.animation(forKey: "position.x") != nil { return }
         try await Task.sleep(for: .milliseconds(10))
     }
+}
+
+@Test func rapidSpaceShortcutsDropPredictionsUntilNavigationSettles() {
+    var cadence = MenuShortcutCadence()
+    #expect(cadence.prediction(pressed: 1, now: 1.04) == 1.25)
+    #expect(!cadence.followsCurrentSpace(at: 1.1))
+    #expect(cadence.prediction(pressed: 1.4, now: 1.42) == nil)
+    #expect(cadence.prediction(pressed: 1.95, now: 1.99) == nil)
+    #expect(cadence.followsCurrentSpace(at: 2.45))
+    #expect(!cadence.followsCurrentSpace(at: 2.8))
+    #expect(cadence.prediction(pressed: 3, now: 3.02) == 3.25)
+    #expect(!cadence.followsCurrentSpace(at: 3.1))
+}
+
+@Test func delayedSpaceShortcutCannotRestartAnOldTransition() {
+    var cadence = MenuShortcutCadence()
+    #expect(cadence.prediction(pressed: 10, now: 10.6) == nil)
+    #expect(cadence.followsCurrentSpace(at: 10.61))
+    #expect(cadence.prediction(pressed: 10.35, now: 10.61) == nil)
+    #expect(cadence.prediction(pressed: 12, now: 12.08) == 12.25)
+}
+
+@MainActor @Test func rapidSpaceMotionReplacesThePreviousDirection() throws {
+    let layer = CALayer()
+    for direction in [MenuSlide.fromRight, .fromLeft, .fromRight] {
+        layer.add(direction.rapidAnimation(), forKey: MenuSlide.rapidKey)
+        #expect(layer.animationKeys() == [MenuSlide.rapidKey])
+        let group = try #require(layer.animation(forKey: MenuSlide.rapidKey) as? CAAnimationGroup)
+        #expect(group.duration == 0.14)
+        let parts = try #require(group.animations as? [CABasicAnimation])
+        #expect(parts.count == 2)
+        for part in parts {
+            #expect(part.isAdditive)
+            #expect(part.duration == group.duration)
+            #expect(part.toValue as? Double == 0)
+        }
+        let shift = try #require(parts.first { $0.keyPath == "transform.translation.x" })
+        #expect(shift.fromValue as? Double == (direction == .fromRight ? 4 : -4))
+    }
+    #expect(layer.opacity == 1)
+    #expect(CATransform3DIsIdentity(layer.transform))
+}
+
+@Test func menuPaceReachesFullMotionAtOneSecondWithoutALastStep() {
+    func ms(_ interval: Double) -> Double {
+        MenuPace(interval: interval).duration(full: 0.38) * 1000
+    }
+    #expect(ms(0.1) == 140)
+    #expect(ms(0.30) == 140)
+    #expect(ms(0.45).rounded() == 176)
+    #expect(ms(0.60).rounded() == 243)
+    #expect(ms(0.80).rounded() == 336)
+    #expect(ms(0.90).rounded() == 368)
+    #expect(ms(0.95).rounded() == 377)
+    #expect(ms(1) == 380)
+    #expect(ms(2) == 380)
+    let samples = (0...1100).map { ms(Double($0) / 1000) }
+    #expect(zip(samples, samples.dropFirst()).allSatisfy { $1 >= $0 && $1 - $0 < 0.51 })
+    #expect(MenuPace(interval: 0.45).duration(full: 0.1) == 0.1)
+}
+
+@Test func menuPaceUsesShortcutTimeAndPredictsOnlyAfterAPause() {
+    var cadence = MenuShortcutCadence()
+    _ = cadence.prediction(pressed: 2, now: 2.08)
+    #expect(cadence.motion(at: 2.09) == .full)
+    _ = cadence.prediction(pressed: 2.64, now: 2.70)
+    let a = cadence.motion(at: 2.95)
+    #expect(cadence.prediction(pressed: 3.30, now: 3.31) == nil)
+    let b = cadence.motion(at: 3.32)
+    #expect(b.weight > a.weight && b.weight - a.weight < 0.05)
+    _ = cadence.prediction(pressed: 3.5, now: 3.51)
+    #expect(cadence.motion(at: 3.52) == .short)
+    #expect(cadence.prediction(pressed: 4.5, now: 4.51) == 4.75)
+    #expect(cadence.motion(at: 4.52) == .full)
 }

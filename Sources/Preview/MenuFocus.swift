@@ -70,18 +70,23 @@ extension MenuGlyph {
     }
 
     func move(_ button: NSStatusBarButton, from old: MenuGlyph, to next: MenuGlyph,
-              final: NSImage, timing: Timing, following: Bool) -> Bool {
-        guard timing.duration > 0, let parent = button.layer, let cell = button.cell,
+              final: NSImage, timing: Timing, following: Bool, inside diagram: CALayer? = nil) -> Bool {
+        guard timing.duration > 0, let parent = diagram ?? button.layer, let cell = button.cell,
               let a = old.pose, var b = next.pose, let start = a.focus, let end = b.focus,
               start != end || a.marker != b.marker, (a.marker == nil) == (b.marker == nil)
         else { return false }
         let icon = cell.imageRect(forBounds: button.bounds)
         guard icon.width > 0, icon.height > 0 else { return false }
-        let x = icon.midX - final.size.width / 2
+        // The incoming Space clips the icon at the title/image divider.
+        let inset = diagram.map { button.bounds.midX + button.intrinsicContentSize.width / 2 - $0.bounds.width } ?? 0
+        let x = icon.midX - final.size.width / 2 - inset
         let y = icon.midY - final.size.height / 2
         var color: CGColor?
         button.effectiveAppearance.performAsCurrentDrawingAppearance { color = NSColor.labelColor.cgColor }
-        let samples = (0...32).map { timing.sample(at: timing.duration * Double($0) / 32).progress }
+        let samples = (0...32).map { index in
+            let time = timing.duration * Double(index) / 32
+            return following ? timing.columnSample(at: time).progress : timing.sample(at: time).progress
+        }
         func place(_ layer: CALayer, _ source: CGRect, _ target: CGRect, radius: CGFloat) {
             func local(_ rect: CGRect) -> CGRect {
                 let top = y + rect.minY
@@ -118,12 +123,14 @@ extension MenuGlyph {
         // Reuse the outlines across consecutive moves. Compact diagrams can
         // pan to a different set of cells even when the layout is unchanged.
         let size = CGSize(width: final.size.width, height: 16)
-        if background?.diagram?.cells(size: size, compact: true, focus: background?.focus) !=
+        if diagram != nil || background?.diagram?.cells(size: size, compact: true, focus: background?.focus) !=
             next.diagram?.cells(size: size, compact: true, focus: next.focus) || background == nil {
             button.image = next.image(pose: b, movingIndicators: true)
         }
         background = next
         finish.cancel()
+        // The Space transition owns the final bitmap and its handoff.
+        if diagram != nil { return true }
         let complete: DeferredWork.Action = { [weak self, weak button] in
             self?.cancel()
             button?.image = final

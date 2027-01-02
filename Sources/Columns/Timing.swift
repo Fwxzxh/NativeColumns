@@ -60,7 +60,7 @@ public struct Timing: Sendable {
 
     // Spread the native curve's early speed peak over the middle of a
     // column move. Preserve the exact initial velocity on redirects.
-    func columnSample(at elapsed: Double) -> (progress: Double, velocity: Double) {
+    public func columnSample(at elapsed: Double) -> (progress: Double, velocity: Double) {
         guard style == .native, duration > 0, elapsed < duration else { return sample(at: elapsed) }
         let t = max(0, elapsed / duration)
         let smooth = t * t * (3 - 2 * t)

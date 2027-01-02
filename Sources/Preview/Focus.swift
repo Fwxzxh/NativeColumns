@@ -150,7 +150,8 @@ final class FocusMonitor: NSObject {
     private var previewExpiry: DispatchWorkItem?
 
     private let menuShortcut = MenuShortcut()
-    private var landing: DispatchWorkItem?
+    private let landing = DeferredWork()
+    private var menuCadence = MenuShortcutCadence()
     private var confirmation: DispatchWorkItem?
     private var predictedOrigin: UInt64?
     private var spaceOutline = SpaceOutline()
@@ -165,10 +166,27 @@ final class FocusMonitor: NSObject {
         schedule(after: 0)
     }
 
-    func anticipateMenu(_ number: Int, deadline: CFTimeInterval) {
+    func anticipateMenu(_ number: Int, pressed: CFTimeInterval) {
         guard preferences.trusted, glyphSpace != nil else { return }
-        landing?.cancel()
-        let work = DispatchWorkItem { [weak self] in
+        if number != glyphSpace?.number, let button = status?.button {
+            menuAnimator.supersedePendingLanding(button)
+        }
+        let now = CACurrentMediaTime()
+        guard let deadline = menuCadence.prediction(pressed: pressed, now: now) else {
+            // Coalesce queued shortcuts. Read the real Space outside the tap,
+            // including when macOS ignored a shortcut during Mission Control.
+            confirmation?.cancel()
+            predictedOrigin = nil
+            menuRetry?.cancel()
+            landing.schedule(after: .milliseconds(0)) { [weak self] in
+                guard let self, let button = self.status?.button else { return }
+                self.menuAnimator.settleSpaceChange(button)
+                self.syncMenuSpace()
+            }
+            return
+        }
+        let delay = max(0, deadline - now - 0.20)
+        landing.schedule(after: .nanoseconds(Int(delay * 1e9))) { [weak self] in
             guard let self, let button = self.status?.button, CACurrentMediaTime() < deadline else { return }
             let spaces = SpaceInfo.list()
             guard let origin = spaces.first(where: { $0.current }),
@@ -190,9 +208,6 @@ final class FocusMonitor: NSObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: check)
             self.showDestination(button, target, desktop, arrival: deadline)
         }
-        landing = work
-        let delay = max(0, deadline - CACurrentMediaTime() - 0.20)
-        DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
     private func showDestination(_ button: NSStatusBarButton, _ current: SpaceInfo, _ desktop: Desktop, arrival: CFTimeInterval? = nil) {
@@ -272,11 +287,16 @@ final class FocusMonitor: NSObject {
                 ?? (next.diagram == nil)
             let timing = preferences.menuTiming
             menuAnimator.motion = MenuMotion(timing: timing, diagramMS: Double(timing.slideMS), landingBraking: timing.braking)
+            // WindowServer can report the next Space before a queued key
+            // reaches the event tap. Never start another full slide over it.
+            let now = CACurrentMediaTime()
+            var pace = menuCadence.motion(at: now)
+            if arrival == nil && menuAnimator.spaceChangeActive && pace == .full { pace = .short }
             menuAnimator.update(button, image: next.image(previousWidth: menuAnimator.image?.size.width), title: number,
                                 previous: glyphSpace, current: current, layoutChanged: !same,
                                 style: next.canAnimate(from: glyph) ? preferences.motionStyle : .instant, speed: preferences.motionSpeed,
                                 reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-                                floating: next.floating, arrival: arrival,
+                                floating: next.floating, arrival: arrival, pace: pace,
                                 fromGlyph: glyph, toGlyph: next, scrollTiming: scrollTiming)
             glyph = next
         }

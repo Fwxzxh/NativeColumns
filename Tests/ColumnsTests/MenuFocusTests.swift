@@ -138,3 +138,74 @@ func menuIndicatorsFollowColumnTimingAndCancelOnScratchpad() async throws {
     try await Task.sleep(for: .milliseconds(420))
     #expect(button.image === icon)
 }
+
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["NC_TEST_MENU"] == "1"))
+func focusRedirectsInsideLandingWithoutRestartingTheRoll() async throws {
+    _ = NSApplication.shared
+    let item = NSStatusBar.system.statusItem(withLength: 92)
+    defer { NSStatusBar.system.removeStatusItem(item) }
+    let button = try #require(item.button)
+    button.wantsLayer = true
+    button.imagePosition = .imageTrailing
+    let animator = MenuAnimator()
+    let timing = Timing(style: .native, distance: -1200, velocity: 3600)
+    var previous: SpaceInfo?
+    var old: MenuGlyph?
+    func show(_ n: Int, _ glyph: MenuGlyph, scrolling: Bool = true) {
+        let space = SpaceInfo(id: UInt64(n), key: "test", number: n, current: true)
+        animator.update(button, image: glyph.image(), title: MenuGlyph.spaceTitle(n),
+                        previous: previous, current: space, layoutChanged: false,
+                        style: .native, speed: 1, reduceMotion: false, floating: false,
+                        fromGlyph: old, toGlyph: glyph, scrollTiming: scrolling ? timing : nil)
+        old = glyph
+        previous = space
+    }
+    let a = glyph(1), b = glyph(2, offset: 600)
+    show(1, a)
+    try await Task.sleep(for: .milliseconds(80))
+    show(4, a)
+    try await Task.sleep(for: .milliseconds(110))
+    let card = try #require(button.layer?.sublayers?.last?.sublayers?.first?.sublayers?.first)
+    let tile = try #require(card.sublayers?.first?.sublayers?.last)
+    let digit = try #require(card.sublayers?.last?.sublayers?.last)
+    try await waitForMenuSlide(tile)
+    let start = try #require(digit.animation(forKey: "position.y")?.beginTime)
+    func pixels(_ layer: CALayer) throws -> [Int] {
+        let contents = try #require(layer.contents)
+        let bitmap = contents as! CGImage
+        let rep = NSBitmapImageRep(cgImage: bitmap)
+        // Compare only the diagram crop. AppKit rasterizes the title separately.
+        let left = Int((layer.contentsRect.minX * CGFloat(rep.pixelsWide)).rounded())
+        return (left..<rep.pixelsWide).map { x in
+            (0..<rep.pixelsHigh).filter { y in (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.25 }.count
+        }
+    }
+    let complete = try pixels(tile)
+    show(4, b, scrolling: false)
+    #expect(tile.sublayers?.isEmpty != false)
+    show(4, a, scrolling: false)
+    show(4, b)
+    #expect(digit.animation(forKey: "position.y")?.beginTime == start)
+    let indicators = try #require(tile.sublayers)
+    #expect(indicators.count == 2)
+    let shift = try #require(indicators.first?.animation(forKey: "position") as? CAKeyframeAnimation)
+    let points = try #require(shift.values as? [NSValue])
+    let x = points.map { $0.pointValue.x }
+    let fraction = (x[16] - x[0]) / (x[32] - x[0])
+    #expect(abs(fraction - timing.columnSample(at: timing.duration / 2).progress) < 0.001)
+    try await Task.sleep(for: .milliseconds(50))
+    show(4, a)
+    #expect(tile.sublayers?.count == 2)
+    show(1, a)
+    #expect(card.superlayer == nil)
+    let back = try #require(button.layer?.sublayers?.last?.sublayers?.first?.sublayers?.first)
+    let outgoing = try #require(back.sublayers?.first?.sublayers?.first)
+    let source = try pixels(outgoing)
+    #expect(source.count == complete.count)
+    #expect(complete.contains { $0 > 0 })
+    // Allow edge antialiasing on rounded corners.
+    #expect(zip(source, complete).allSatisfy { abs($0 - $1) <= 2 })
+    try await Task.sleep(for: .milliseconds(1150))
+    #expect(button.title == "1 ")
+    #expect(button.image === animator.image)
+}
