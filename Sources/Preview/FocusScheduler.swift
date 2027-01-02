@@ -52,7 +52,7 @@ final class FocusScheduler {
     }
 
     func recover(_ reason: Recovery, _ check: @escaping () -> Decision) {
-        let delays = reason == .spaceReturn ? [180, 320, 320, 320] : [0, 90, 90, 90]
+        let delays = reason == .spaceReturn ? [40, 140, 320, 320, 320] : [0, 90, 90, 90]
         recovery.poll(delaysMS: delays[...]) { check() == .retry }
     }
 

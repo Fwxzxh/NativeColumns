@@ -24,8 +24,8 @@ import Testing
         let queue = FocusQueue()
         let scheduler = FocusScheduler(recovery: queue.work())
         scheduler.recover(reason) { .retry }
-        for _ in 0..<4 { try queue.runNext() }
-        let expected = reason == .spaceReturn ? [180, 320, 320, 320] : [0, 90, 90, 90]
+        let expected = reason == .spaceReturn ? [40, 140, 320, 320, 320] : [0, 90, 90, 90]
+        for _ in expected { try queue.runNext() }
         #expect(queue.delays == expected.map(DispatchTimeInterval.milliseconds))
         #expect(!scheduler.recoveryPending)
     }

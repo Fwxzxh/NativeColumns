@@ -252,6 +252,7 @@ final class Manager: NSObject, ApplicationRuntime {
         }
         PasskeyCapture.shared.navigating = { [weak self] in self?.animation.navigation != nil }
         PasskeyCapture.shared.start()
+        monitor.scratchpadWindow = { [weak self] in self?.scratchpad.activeMember($0) }
         monitor.scratchpadApps = { [weak self] in self?.scratchpad.apps ?? [] }
         monitor.scratchpadAnimating = { [weak self] in self?.scratchpad.animating == true }
         monitor.start()
@@ -406,10 +407,30 @@ final class Manager: NSObject, ApplicationRuntime {
         animation.cancel()
         navigation(false)
         lastSpace = nil
+        scheduleSpaceSync(generation: generation, began: began, entering: entering,
+                          candidate: entering ? Desktop.currentID() : nil, attempt: 0)
+    }
+
+    // A stable Space ID and a focused window on that Space let us resume
+    // without waiting for the slowest Mission Control transition.
+    private func scheduleSpaceSync(generation: Int, began: TimeInterval, entering: Bool,
+                                   candidate: UInt64?, attempt: Int) {
+        let delays = [16, 20, 32, 48, 84]
         let work = DispatchWorkItem { [weak self] in
             guard let self, generation == self.spaceGeneration else { return }
-            self.spaceSync = nil
             let destination = Desktop.currentID()
+            if entering, attempt + 1 < delays.count {
+                let ready = destination == candidate && Desktop.current().map { desktop in
+                    guard let focused = Window.focusedID() else { return false }
+                    return desktop.id == destination && desktop.contains(focused)
+                } == true
+                if !ready {
+                    self.scheduleSpaceSync(generation: generation, began: began, entering: true,
+                                           candidate: destination, attempt: attempt + 1)
+                    return
+                }
+            }
+            self.spaceSync = nil
             self.syncNavigation()
             if generation == self.spaceGeneration { self.monitor.spaceLayoutReady() }
             if entering, let destination, generation == self.spaceGeneration, Desktop.currentID() == destination {
@@ -417,7 +438,7 @@ final class Manager: NSObject, ApplicationRuntime {
             }
         }
         spaceSync = work
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2, execute: work)
+        DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(entering ? delays[attempt] : 200), execute: work)
     }
 
     // WindowServer and AX can settle at different times after Mission Control.
@@ -475,6 +496,12 @@ final class Manager: NSObject, ApplicationRuntime {
     @objc private func applicationActivated(_ note: Notification) {
         if let destination = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication {
             scratchpad.applicationActivated(destination)
+            if scratchpad.activeMember(destination) != nil {
+                // Shared scratchpad windows never join the desktop strip.
+                focusScheduler.cancelFirstWindow()
+                focusScheduler.cancelChange()
+                return
+            }
         }
         monitor.syncMenuSpace()
         focusScheduler.cancelFirstWindow()

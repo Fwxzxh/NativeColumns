@@ -157,7 +157,7 @@ final class ScratchpadBar: NSPanel {
             let target = tabs[index].frame
             if animate && !rebuild && isVisible && !tucked && changed {
                 NSAnimationContext.runAnimationGroup { context in
-                    context.duration = 0.18
+                    context.duration = 0.11
                     context.timingFunction = CAMediaTimingFunction(name: .easeOut)
                     marker.animator().frame = target
                 }

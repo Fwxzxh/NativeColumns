@@ -14,6 +14,10 @@ final class Scratchpad {
     var apps: [NSRunningApplication] { entries.compactMap(app) }
     private var emptyOpen = false
     var navigationChanged: ((Bool?) -> Void)?
+    func activeMember(_ owner: NSRunningApplication) -> UInt32? {
+        guard motion.shadeVisible, !emptyOpen, !motion.closing else { return nil }
+        return entries.first { $0.pid == owner.processIdentifier && $0.launch == owner.launchDate }?.id
+    }
     private var previousFocus: pid_t?
     private var lastFocused: pid_t?
 
@@ -147,10 +151,12 @@ final class Scratchpad {
     }
 
     // Activation and AX focus can settle on different frames after unhide/hide.
-    private func focusWindow(_ window: Window, on desktop: Desktop, entering: Bool = true) {
+    private func focusWindow(_ window: Window, on desktop: Desktop, entering: Bool = true, switching: Bool = false) {
         focusWork.cancel()
         let source = NSWorkspace.shared.frontmostApplication?.processIdentifier
-        focus(window)
+        // A visible app normally restores its key window on activation. Only
+        // perform synchronous AX focus writes if that did not happen.
+        if !switching || !window.app.activate() { focus(window) }
         focusWork.poll(delaysMS: [35, 65, 110, 160]) { [weak self] in
             guard let self, desktop.isCurrent, !window.app.isTerminated,
                   NSEvent.pressedMouseButtons == 0,
@@ -280,8 +286,9 @@ final class Scratchpad {
             guard let item = entries.first(where: { $0.pid == pid }), let window = member(item)
                 else { throw AgentError.changed }
             autoHide.cancel()
-            focusWindow(window, on: desktop)
-            refreshShade()
+            raiseWork.cancel()
+            presentBar(apps, active: pid)
+            focusWindow(window, on: desktop, switching: !window.app.isHidden)
         case .move(let pid, let destination):
             guard pid != destination, let from = entries.firstIndex(where: { $0.pid == pid }),
                   let to = entries.firstIndex(where: { $0.pid == destination }) else { return }
@@ -495,8 +502,14 @@ final class Scratchpad {
         adoptTerminal()
         let live = entries.filter { app($0) != nil }
         if live != entries { entries = live }
-        let current = Window.focusedID()
         let front = NSWorkspace.shared.frontmostApplication
+        if request == .next, let front, activeMember(front) != nil, entries.count > 1,
+           let index = entries.firstIndex(where: { $0.pid == front.processIdentifier }),
+           entries.allSatisfy({ app($0)?.isHidden == false }) {
+            try handle(.select(entries[(index + 1) % entries.count].pid))
+            return ActionReply("shown")
+        }
+        let current = Window.focusedID()
         if [.assign, .add, .arrange].contains(request) { motion.cancel() }
         let previousCount = entries.count
         if request == .assign {

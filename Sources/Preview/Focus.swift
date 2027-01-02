@@ -59,6 +59,7 @@ final class FocusMonitor: NSObject {
 
     private let controls = ControlPanel()
     private let menuAnimator = MenuAnimator()
+    var scratchpadWindow: (NSRunningApplication) -> UInt32? = { _ in nil }
     var scratchpadApps: () -> [NSRunningApplication] = { [] }
     private var scratchpadActive = false
     private var menuDescription = "NativeColumns"
@@ -116,6 +117,7 @@ final class FocusMonitor: NSObject {
 
     func spaceLayoutReady() {
         spaceOutline.ready(at: CACurrentMediaTime())
+        schedule(after: 0)
     }
 
     func anticipateMenu(_ number: Int, deadline: CFTimeInterval) {
@@ -413,6 +415,15 @@ final class FocusMonitor: NSObject {
         setDragTarget(nil)
         border.finishDivider()
         refreshControls()
+        if scratchpadActive, !scratchpadEmpty, !scratchpadAnimating(), !overview.suspended,
+           !scrolling, let app = NSWorkspace.shared.frontmostApplication,
+           let id = scratchpadWindow(app), let rect = Window.serverBounds(id) {
+            // Show the known window immediately, then reconcile AX focus and Z order.
+            border.draw(rect, id: id, owner: app.processIdentifier, windowAbove: nil, preferences: preferences)
+            CATransaction.flush()
+            schedule(after: 0)
+            return
+        }
         border.orderOut(nil)
         schedule()
     }
