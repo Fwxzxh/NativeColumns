@@ -8,7 +8,9 @@ Run the scripts from the repository root. Before you test motion changes, save t
 
 When an arrow key moves columns from Mail to another app, Mail keeps keyboard focus until the move ends. Mail can then respond to position requests before it updates its controls after focus loss. The next arrow key uses the pending destination as its reference. A click cancels pending activation. With Instant or Reduce Motion, focus changes immediately.
 
-For ⌥← and ⌥→, NativeColumns reuses Accessibility references and the row layout for up to 1.5 seconds. It checks current frames, process identity, and Space membership. Changes to displays, permissions, or windows invalidate the cache. If a row is missing, NativeColumns recalculates the layout.
+For ⌥← and ⌥→, NativeColumns keeps Accessibility references and row layouts for up to 16 Spaces. After 1.5 seconds or on return to a Space, the inventory needs validation. Pressing Option or entering the Space starts a background WindowServer read. The manager discards stale results and checks current frames, process identity and Space membership before moving windows. If the shortcut arrives first, it checks the inventory synchronously. A mismatch triggers a full scan. Display and permission changes clear all entries.
+
+While a tiled Space settles, the manager keeps the first left or right shortcut for up to 500 ms. It replays the shortcut only if the same transition completes with focus on a managed window. A click or a further Space change cancels the request.
 
 Each horizontal arrow immediately redirects the active slide from its current position. Repeated presses do not wait for earlier animations to finish. The same display link stays active and requests the screen’s maximum refresh rate on displays above 60 Hz. macOS determines the actual rate. If an intermediate frame is late, the animation can skip it.
 
@@ -104,6 +106,10 @@ In experimental `async` mode (since 0.45), the display link sends at most one ba
 During multi-window moves, the manager samples the selected motion curve against elapsed time. Native moves from rest blend the system curve with smoothstep to spread acceleration across the slide. Redirects preserve incoming velocity. Each callback advances by at most 1.12 refresh intervals. The distance cap is 1.85 times the average travel per refresh, clamped to 111–320 logical points. A late callback can extend the slide while preserving the braking portion of the curve.
 
 Only processes with pending writes restrict the other windows. A pending reference starts at the last acknowledged position and includes up to 111 points toward the submitted position. Other windows can advance another 111 points beyond that reference. If they have already reached the bound, they wait without reversing. These limits apply before edge projection and reserve one point for rounding.
+
+If a position write returns an AX communication failure, only the affected window enters recovery. The manager checks its observed position before retrying. A second failure reserves the last attempt for the destination. Permanent errors and exhausted retries trigger layout reconciliation after the slide. A slow or recovering window rejoins in bounded steps without holding back the rest of the strip.
+
+During arrow navigation, app activation starts immediately. The manager waits for the position workers to finish before issuing AX main-window, focus and raise requests. A new destination cancels pending focus work. Focus confirmation and routine layout checks also wait for motion to finish.
 
 If an app is slow, the animation can take longer. The limit controls motion commands. It does not guarantee a physical distance on screen. Clicks and Reduce Motion allow an immediate finish.
 

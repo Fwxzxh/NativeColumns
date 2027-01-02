@@ -56,3 +56,43 @@ import Testing
     let fresh = cache.lookup(on: desktop, navigating: true, now: 12) { ids, _ in ids }
     #expect(fresh == [1])
 }
+
+@MainActor @Test func navigationRetainsSeparateSpacesAndRejectsLateValidation() {
+    let fixture = NavigationFixture()
+    var cache = fixture.cache
+    let a = fixture.desktop
+    let b = Desktop(id: 2, area: a.area)
+    cache.enter(b.id)
+    #expect(cache.isEmpty)
+    cache.store(on: b, windows: [4, 5], frames: [4: b.area], complete: true)
+    let old = cache.revision
+    cache.enter(a.id)
+    #expect(cache.expired)
+    #expect(cache.candidates(on: a) == [1, 2])
+    cache.renew(on: a, revision: old)
+    #expect(cache.expired)
+    cache.renew(on: a, revision: cache.revision)
+    #expect(!cache.expired)
+    #expect(cache.frames == [1: a.area])
+    cache.invalidate()
+    #expect(cache.candidates(on: a) == nil)
+    #expect(cache.candidates(on: b) == [4, 5])
+    cache.removeAll()
+    #expect(cache.candidates(on: b) == nil)
+}
+
+@Test func backgroundSnapshotChecksOwnershipAndAdditionalWindows() {
+    let snapshot = NavigationSnapshot(owners: [1: 24, 2: 25, 3: 26])
+    #expect(snapshot.matches([1: 24, 2: 25]) { $0 != 26 })
+    #expect(!snapshot.matches([1: 24, 2: 25]) { _ in true })
+    #expect(!snapshot.matches([1: 25, 2: 25]) { _ in false })
+    #expect(!snapshot.matches([4: 24]) { _ in false })
+}
+
+@Test func queuedArrowRequiresSameSpaceGenerationAndFreshEvent() {
+    let arrow = SpaceArrow(command: .left, space: 22, generation: 7, event: 1)
+    #expect(arrow.valid(on: 22, generation: 7, now: 1.2))
+    #expect(!arrow.valid(on: 21, generation: 7, now: 1.2))
+    #expect(!arrow.valid(on: 22, generation: 8, now: 1.2))
+    #expect(!arrow.valid(on: 22, generation: 7, now: 1.6))
+}

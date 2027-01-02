@@ -11,6 +11,7 @@ final class ScrollAnimation: NSObject {
         var last: CGRect
         var confirmed: CGFloat = 0
         var submitted: CGFloat?
+        var recovery = PositionRecovery()
     }
 
     private var link: CADisplayLink?
@@ -72,6 +73,7 @@ final class ScrollAnimation: NSObject {
     var navigation: NavigationFlight?
     var onHandoffCancelled: (() -> Void)?
     var onHandoff: ((Handoff) -> Void)?
+    var onPositionFailure: (() -> Void)?
     var stateChanged: ((Bool) -> Void)?
     var isRunning: Bool { link != nil }
 
@@ -82,8 +84,10 @@ final class ScrollAnimation: NSObject {
 
     private func finish() {
         let pending = handoff
+        let failed = slides.contains { $0.recovery.exhausted }
         Performance.shared.finish()
         cancel()
+        if failed { onPositionFailure?() }
         if let pending { onHandoff?(pending) }
     }
 
@@ -304,7 +308,35 @@ final class ScrollAnimation: NSObject {
     }
 }
 
-typealias PositionResult = (write: MotionTelemetry.Write, end: Double)
+// One recovery budget per window and destination. Repeated timeouts
+// must not hold the display link open or block unrelated applications.
+struct PositionRecovery {
+    private(set) var failures = 0
+    private(set) var exhausted = false
+    private(set) var catchingUp = false
+    var finalAttempt: Bool { failures == 2 && catchingUp && !exhausted }
+
+    mutating func fail(_ error: AXError) {
+        failures += 1
+        exhausted = failures > 2 || (error != .cannotComplete && error != .failure)
+        catchingUp = !exhausted
+    }
+
+    mutating func acknowledge(slow: Bool, reached: Bool) {
+        catchingUp = slow || (catchingUp && !reached)
+    }
+
+    func next(from last: CGFloat, toward target: CGFloat, distance: CGFloat, interval: Double) -> CGFloat {
+        guard catchingUp, !finalAttempt, abs(distance) > 1 else { return target }
+        let delta = target - last
+        let remaining = abs(distance * delta)
+        let step = max(12, min(remaining * 0.55, 240) * min(1, max(0.25, interval * 60)))
+        if remaining <= step { return target }
+        return last + delta * (step / remaining)
+    }
+}
+
+typealias PositionResult = (write: MotionTelemetry.Write, end: Double, error: AXError)
 
 // Workers retain only the AX handle and immutable metadata. Each PID has
 // one writer. Slide state and telemetry are updated on the main actor.
@@ -312,6 +344,7 @@ struct PositionJob: @unchecked Sendable {
     let pid: Int32
     let index: Int
     let progress: CGFloat
+    var reached: Bool = true
     let frame: CGRect
     let ax: AXUIElement
     let bundle: String
@@ -323,20 +356,21 @@ struct PositionJob: @unchecked Sendable {
         let result = value.map { AXUIElementSetAttributeValue(ax, kAXPositionAttribute as CFString, $0) }
         let end = CACurrentMediaTime()
         return (.init(bundle: bundle, operation: "position",
-                      ms: (end - start) * 1000, success: result == .success), end)
+                      ms: (end - start) * 1000, success: result == .success), end, result ?? .illegalArgument)
     }
 }
 
 extension ScrollAnimation {
     private func renderParallel(_ desktop: Desktop, elapsed: Double, immediate: Bool) -> Bool {
         if mode == .async {
-            if !accept(workers.collect()) || immediate {
+            _ = accept(workers.collect())
+            if immediate {
                 guard desktop.isCurrent else { cancel(); return false }
                 return settle(desktop)
             }
             if slides.count > 1 {
                 let pending = slides.compactMap { slide -> CGFloat? in
-                    guard let submitted = slide.submitted else { return nil }
+                    guard !slide.recovery.catchingUp, let submitted = slide.submitted else { return nil }
                     return lead.reference(confirmed: slide.confirmed, submitted: submitted)
                 }
                 let next = lead.sample(timing, elapsed: elapsed, interval: intervalMs / 1000,
@@ -348,23 +382,42 @@ extension ScrollAnimation {
             guard desktop.allowsSlide(final: progress >= 1) else { cancel(); return false }
         }
         var jobs: [PositionJob] = []
+        var catchingUp = false
         for index in slides.indices {
             let i = velocity > 0 ? slides.count - 1 - index : index
             let slide = slides[i]
-            let frame = slide.path.frame(progress)
+            // Save the last retry for the actual destination. Other processes
+            // continue to receive their normal frames in the meantime.
+            if slide.recovery.exhausted || (slide.recovery.finalAttempt && progress < 1) { continue }
+            let step = slide.recovery.next(from: slide.confirmed, toward: progress,
+                                           distance: slide.path.target.minX - slide.path.startX,
+                                           interval: intervalMs / 1000)
+            let frame = slide.path.frame(step)
             let window = slide.window
             guard frame != slide.last else {
                 // A pinned window can advance logically without an AX call.
                 // Never acknowledge a reversal while its old write is outstanding.
                 if mode == .async && !workers.isBusy(window.record.pid) {
-                    slides[i].confirmed = progress
+                    // A clipped path may round several logical steps to the
+                    // same pixel. Never finish short of the actual destination.
+                    if slide.recovery.catchingUp && slide.path.frame(progress) != frame {
+                        slides[i].confirmed = step
+                        catchingUp = true
+                    } else {
+                        slides[i].confirmed = progress
+                        slides[i].recovery.acknowledge(slow: false, reached: true)
+                    }
                 }
                 continue
             }
             guard valid(window, on: desktop) else {
+                if mode == .async {
+                    slides[i].recovery.fail(.invalidUIElement)
+                    continue
+                }
                 return settle(desktop)
             }
-            jobs.append(PositionJob(pid: window.record.pid, index: i, progress: progress, frame: frame,
+            jobs.append(PositionJob(pid: window.record.pid, index: i, progress: step, reached: step == progress, frame: frame,
                                     ax: window.ax, bundle: window.app.bundleIdentifier ?? "unknown"))
         }
         if mode == .async {
@@ -376,7 +429,7 @@ extension ScrollAnimation {
             let deferred = workers.submit(jobs, pid: { $0.pid }) { $0.write() }
             submittedBatch = jobs.count > deferred
             Performance.shared.motion.deferredPositions = deferred
-            return progress >= 1 && workers.isEmpty
+            return progress >= 1 && !catchingUp && workers.isEmpty
         }
         guard !jobs.isEmpty else { return progress >= 1 }
         guard Desktop.currentID() == desktop.id else { cancel(); return false }
@@ -407,6 +460,21 @@ extension ScrollAnimation {
                 if mode == .adaptive { pacing.observe(pid: job.pid, ms: write.ms) }
                 slides[job.index].last = job.frame
                 slides[job.index].confirmed = job.progress
+                if mode == .async {
+                    slides[job.index].recovery.acknowledge(
+                        slow: write.ms > max(25, intervalMs * 2), reached: job.reached)
+                }
+            } else if mode == .async {
+                slides[job.index].recovery.fail(result.error)
+                invalidateValidation()
+                // A timed-out AX call may still have moved the window.
+                let slide = slides[job.index]
+                if !slide.recovery.exhausted, let observed = Window.serverBounds(slide.window.id) {
+                    slides[job.index].last = observed
+                    if observed.origin == job.frame.origin {
+                        slides[job.index].confirmed = job.progress
+                    }
+                }
             }
         }
         return results.allSatisfy { $0.1.write.success }

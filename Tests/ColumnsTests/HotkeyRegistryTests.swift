@@ -143,3 +143,19 @@ import Testing
     #expect(available == [])
     #expect(registry.contains(.left))
 }
+
+@MainActor @Test func spaceTransitionKeepsOnlyArrowsAndRestoresScope() {
+    let registry = HotkeyRegistry { _, _ in { true } }
+    _ = registry.updateNavigation(true, reserved: []) { $0 }
+    registry.beginTransition(reserved: []) { $0 }
+    #expect(registry.count == 2 && registry.contains(.left) && registry.contains(.right))
+    _ = registry.updateNavigation(true, reserved: []) { $0 }
+    #expect(registry.count == Shortcut.navigation.count)
+    registry.beginTransition(reserved: []) { $0 }
+    _ = registry.updateNavigation(false, reserved: []) { $0 }
+    #expect(registry.count == 0)
+    registry.beginTransition(reserved: [Shortcut.navigation[0].chord]) { $0 }
+    #expect(registry.count == 1 && !registry.contains(.left))
+    _ = registry.updateNavigation(false, reserved: []) { $0 }
+    #expect(registry.count == 0)
+}

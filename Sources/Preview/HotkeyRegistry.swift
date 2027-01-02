@@ -29,9 +29,22 @@ final class HotkeyRegistry {
     private var scratchpadNavigation = false
     private(set) var needsNavigationRetry = false
 
+    // Keep only directional navigation while a known tiled Space settles.
+    // Force a full registration pass when the final scope becomes known.
+    private var transitioning = false
+    func beginTransition(reserved: Set<KeyChord>, resolve: (Shortcut) -> Shortcut) {
+        transitioning = true
+        let arrows = Shortcut.navigation.filter { $0.command == .left || $0.command == .right }
+        for binding in Shortcut.navigation where !arrows.contains(where: { $0.command == binding.command }) {
+            unregister(binding.command)
+        }
+        _ = register(arrows.filter { !contains($0.command) }.map(resolve), reserved: reserved)
+    }
+
     func updateNavigation(_ enabled: Bool, scratchpad: Bool = false, refresh: Bool = false, reserved: @autoclosure () -> Set<KeyChord>,
                           resolve: (Shortcut) -> Shortcut) -> Set<Command>? {
-        guard enabled != navigationEnabled || (enabled && (refresh || scratchpadNavigation != scratchpad)) else { return nil }
+        guard transitioning || enabled != navigationEnabled || (enabled && (refresh || scratchpadNavigation != scratchpad)) else { return nil }
+        transitioning = false
         scratchpadNavigation = scratchpad
         navigationEnabled = enabled
         guard enabled else {

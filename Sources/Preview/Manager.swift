@@ -2,6 +2,17 @@ import AppKit
 import Carbon.HIToolbox
 import Columns
 
+struct SpaceArrow {
+    let command: Command
+    let space: UInt64
+    let generation: Int
+    let event: Double
+
+    func valid(on destination: UInt64?, generation current: Int, now: Double) -> Bool {
+        space == destination && generation == current && now >= event && now - event < 0.5
+    }
+}
+
 @MainActor
 final class Manager: NSObject, ApplicationRuntime {
     private lazy var monitor = FocusMonitor()
@@ -45,6 +56,8 @@ final class Manager: NSObject, ApplicationRuntime {
     }
 
     func shutdown() {
+        if let optionMonitor { NSEvent.removeMonitor(optionMonitor) }
+        warmup?.cancel()
         arrowFocus.cancel()
         dividers.stop()
         focusWatch.stop()
@@ -93,6 +106,38 @@ final class Manager: NSObject, ApplicationRuntime {
     }
     private let scans = ScanCoordinator()
     private var spaceGeneration = 0
+    private var pendingArrow: SpaceArrow?
+    private var transitionTarget: UInt64?
+    private var optionMonitor: Any?
+    private var warmup: Task<Void, Never>?
+    private var warmupID = 0
+
+    private func prepareNavigation(on desktop: Desktop) {
+        guard discovery.cache.candidates(on: desktop) != nil else { return }
+        warmup?.cancel()
+        warmupID &+= 1
+        let token = warmupID
+        let revision = discovery.cache.revision
+        let area = desktop.area
+        let generation = spaceGeneration
+        warmup = Task { [weak self] in
+            let snapshot = await Task.detached(priority: .userInitiated) {
+                NavigationSnapshot.read(in: area)
+            }.value
+            guard let self, !Task.isCancelled, token == warmupID, generation == spaceGeneration,
+                  discovery.cache.revision == revision, !animation.isRunning,
+                  scratchpadNavigation == nil, desktop.isCurrent else { return }
+            discovery.validate(snapshot, desktop: desktop, revision: revision)
+        }
+    }
+
+    private func optionPressed() {
+        guard desktopNavigation, scratchpadNavigation == nil, spaceSync == nil,
+              !animation.isRunning, !movingWindow, discovery.cache.expired,
+              let desktop = Desktop.current(), desktop.id == lastSpace else { return }
+        prepareNavigation(on: desktop)
+    }
+
     private var spaceSync: DispatchWorkItem?
     private var spaceFocus = SpaceFocus()
     private var lastIDs: [UInt32] = []
@@ -157,7 +202,11 @@ final class Manager: NSObject, ApplicationRuntime {
         }
         animation.onHandoffCancelled = { [weak self] in self?.schedule() }
         animation.onHandoff = { [weak self] in self?.completeHandoff($0) }
-        animation.stateChanged = { [weak self] moving in self?.monitor.setScrolling(moving) }
+        animation.stateChanged = { [weak self] moving in
+            self?.arrowFocus.setMoving(moving)
+            self?.monitor.setScrolling(moving)
+        }
+        animation.onPositionFailure = { [weak self] in self?.schedule() }
         monitor.frames = { [weak self] space in self?.diagramFrames[space] ?? [:] }
         monitor.quickCommand = { [weak self] command in self?.run(command) }
         monitor.menuEdit = { [weak self] request in
@@ -193,7 +242,7 @@ final class Manager: NSObject, ApplicationRuntime {
         NotificationCenter.default.addObserver(self, selector: #selector(spaceChanged(_:)),
             name: NSApplication.didChangeScreenParametersNotification, object: nil)
         monitor.permissionChanged = { [weak self] in
-            self?.discovery.cache.invalidate()
+            self?.discovery.cache.removeAll()
             self?.animation.cancel()
             EnhancedUI.shared.recover()
             PasskeyCapture.shared.refresh()
@@ -255,6 +304,10 @@ final class Manager: NSObject, ApplicationRuntime {
         monitor.scratchpadWindow = { [weak self] in self?.scratchpad.activeMember($0) }
         monitor.scratchpadApps = { [weak self] in self?.scratchpad.apps ?? [] }
         monitor.scratchpadAnimating = { [weak self] in self?.scratchpad.animating == true }
+        optionMonitor = NSEvent.addGlobalMonitorForEvents(matching: .flagsChanged) { [weak self] event in
+            guard event.modifierFlags.intersection([.option, .control, .command, .shift]) == .option else { return }
+            MainActor.assumeIsolated { self?.optionPressed() }
+        }
         monitor.start()
         scratchpad.refreshShade()
         syncNavigation()
@@ -303,8 +356,25 @@ final class Manager: NSObject, ApplicationRuntime {
     private var pendingMenu: (Desktop, UInt32)?
 
     private func arrow(_ command: Command, event: Double, received: Double) {
-        guard spaceSync == nil, !movingWindow, !dividers.dragging else { return }
-        run(command, eventTime: event)
+        guard !movingWindow, !dividers.dragging else { return }
+        if spaceSync != nil {
+            if pendingArrow == nil, let target = transitionTarget, Desktop.currentID() == target {
+                pendingArrow = SpaceArrow(command: command, space: target, generation: spaceGeneration, event: event)
+            }
+            return
+        }
+        guard desktopNavigation, let desktop = Desktop.current() else { return }
+        if desktop.id != lastSpace {
+            // WindowServer can change Space before NSWorkspace posts the
+            // notification. Bind the arrow to exactly the next generation.
+            let next = spaceGeneration &+ 1
+            if pendingArrow?.valid(on: desktop.id, generation: next, now: received) != true {
+                pendingArrow = SpaceArrow(command: command, space: desktop.id, generation: next, event: event)
+            }
+            return
+        }
+        pendingArrow = nil
+        run(command, eventTime: event, arrowDesktop: desktop)
         Performance.shared.record(event: event, received: received)
         animation.startFirstFrame(for: event)
         if let (desktop, focus) = pendingMenu {
@@ -357,9 +427,9 @@ final class Manager: NSObject, ApplicationRuntime {
     func checkFloatingKey() -> Bool { register(Shortcut.floating) }
     var registeredCount: Int { hotkeys.count }
 
-    private func syncNavigation() {
+    private func syncNavigation(returningTo target: UInt64? = nil) {
         arrowFocus.cancel()
-        discovery.cache.invalidate()
+        if target == nil { discovery.cache.removeAll() }
         lastSpace = nil
         let spaces = SpaceInfo.list()
         monitor.preferences.spaces = spaces
@@ -372,7 +442,8 @@ final class Manager: NSObject, ApplicationRuntime {
         }
         switch settings.modes[info.key] {
         case .tiling:
-            run(.tile)
+            let reuse = target == desktop.id && layouts[desktop.id] != nil
+            run(.tile, returningTo: reuse ? desktop.id : nil)
         case .floating:
             if layouts[desktop.id] != nil || journal.entries.contains(where: { $0.space == desktop.id }) {
                 run(.restore)
@@ -407,16 +478,32 @@ final class Manager: NSObject, ApplicationRuntime {
         if entering { Navigator.dismissIfOpen() }
         let began = ProcessInfo.processInfo.systemUptime
         spaceSync?.cancel()
+        if !entering || pendingArrow?.generation != generation { pendingArrow = nil }
+        warmup?.cancel()
+        transitionTarget = nil
         scans.spaceChanged()
         hotkeys.unregister(.toggleFloating)
         monitor.preferences.spaces = SpaceInfo.list()
         layoutWork.cancel()
-        discovery.cache.invalidate()
+        let destination = entering ? Desktop.current() : nil
+        if pendingArrow?.valid(on: destination?.id, generation: generation, now: began) != true {
+            pendingArrow = nil
+        }
+        if let destination {
+            discovery.cache.enter(destination.id)
+            prepareNavigation(on: destination)
+        } else { discovery.cache.removeAll() }
         animation.cancel()
-        navigation(false)
+        if let destination, scratchpadNavigation == nil, destination.id != lastSpace,
+           let info = monitor.preferences.spaces.first(where: { $0.id == destination.id }),
+           settings.modes[info.key] == .tiling, (layouts[destination.id]?.order.count ?? 2) > 1 {
+            transitionTarget = destination.id
+            desktopNavigation = false
+            hotkeys.beginTransition(reserved: keyboard.system.reserved) { keyboard.resolved($0) }
+        } else { navigation(false) }
         lastSpace = nil
         scheduleSpaceSync(generation: generation, began: began, entering: entering,
-                          candidate: entering ? Desktop.currentID() : nil, attempt: 0)
+                          candidate: destination?.id, attempt: 0)
     }
 
     // A stable Space ID and a focused window on that Space let us resume
@@ -439,8 +526,22 @@ final class Manager: NSObject, ApplicationRuntime {
                 }
             }
             self.spaceSync = nil
-            self.syncNavigation()
-            if generation == self.spaceGeneration { self.monitor.spaceLayoutReady() }
+            let queued = self.pendingArrow
+            self.pendingArrow = nil
+            self.syncNavigation(returningTo: entering ? destination : nil)
+            guard generation == self.spaceGeneration else { return }
+            self.transitionTarget = nil
+            self.updateNavigation()
+            self.monitor.spaceLayoutReady()
+            let now = ProcessInfo.processInfo.systemUptime
+            if let queued, self.desktopNavigation, self.scratchpadNavigation == nil,
+               queued.valid(on: destination, generation: generation, now: now),
+               self.lastSpace == queued.space, Desktop.currentID() == queued.space,
+               Self.noClick(since: queued.event), let focused = Window.focusedID(),
+               self.lastIDs.contains(focused) {
+                self.arrow(queued.command, event: queued.event, received: now)
+                return
+            }
             if entering, let destination, generation == self.spaceGeneration, Desktop.currentID() == destination {
                 self.checkReturnFocus(destination, began: began)
             }
@@ -547,6 +648,10 @@ final class Manager: NSObject, ApplicationRuntime {
     private func focusChanged(after delay: Int = 24) {
         focusScheduler.changed(after: delay, hasLayouts: !layouts.isEmpty) { [weak self] in
             guard let self else { return }
+            if animation.navigation != nil {
+                focusChanged(after: 48)
+                return
+            }
             if focusScheduler.confirmed(now: ProcessInfo.processInfo.systemUptime,
                                         sameSpace: lastSpace == Desktop.currentID(), focused: Window.focusedID()) {
                 Performance.shared.confirmations += 1
@@ -624,10 +729,11 @@ final class Manager: NSObject, ApplicationRuntime {
     }
 
     private func run(_ command: Command?, retry: Int = 0, eventTime: Double? = nil,
-                     fading: UInt32? = nil, floatingTarget: SavedWindow? = nil) {
+                     fading: UInt32? = nil, floatingTarget: SavedWindow? = nil, returningTo: UInt64? = nil,
+                     arrowDesktop: Desktop? = nil) {
         // AX discovery competes with the display link on activation. Defer
         // routine reconciliation only, never keyboard commands or close recovery.
-        if command == nil, fading == nil, scratchpad.animating {
+        if command == nil, fading == nil, scratchpad.animating || animation.navigation != nil {
             enqueue(after: 32)
             return
         }
@@ -647,11 +753,12 @@ final class Manager: NSObject, ApplicationRuntime {
         if command == .quit { quit(); return }
         guard !movingWindow, command != nil || spaceSync == nil else { return }
         defer { if command != nil { monitor.schedule(after: 0.12) } }
-        guard AXIsProcessTrusted(), let desktop = Desktop.current() else {
+        guard AXIsProcessTrusted(), let desktop = arrowDesktop ?? Desktop.current() else {
             navigation(false)
             if command != nil { NSSound.beep() }
             return
         }
+        if eventTime != nil && lastSpace != desktop.id { return }
         if command == .toggleLayout {
             run(layouts[desktop.id] == nil ? .tile : .restore)
             return
@@ -680,7 +787,9 @@ final class Manager: NSObject, ApplicationRuntime {
         let stats = Performance.shared
         stats.measure(.drain, enabled: arrow) { animation.drain() }
         if command == .restore { layoutWork.cancel(); restore(desktop, Window.scan(desktop, restoring: journal)); return }
-        guard var inventory = discovery.discover(on: desktop, navigating: arrow, fading: fading, stats: stats) else { return }
+        let reuse = returningTo == desktop.id
+        if reuse && desktop.id != transitionTarget { discovery.cache.enter(desktop.id) }
+        guard var inventory = discovery.discover(on: desktop, navigating: arrow, fading: fading, stats: stats, returning: reuse) else { return }
         let floating = inventory.floating
         let pending = inventory.pending
         let fromCache = inventory.fromCache
@@ -792,7 +901,12 @@ final class Manager: NSObject, ApplicationRuntime {
         }
         if !returning { navigation(eligible && ids.count > 1) }
         if command == nil {
-            if lastSpace == desktop.id && ids == lastIDs && lastIDs.first == front { return }
+            if lastSpace == desktop.id && ids == lastIDs && lastIDs.first == front {
+                if !pending, let frames = diagramFrames[desktop.id], Set(frames.keys) == Set(ids) {
+                    discovery.cache.store(on: desktop, windows: windows, frames: frames, complete: true)
+                }
+                return
+            }
         }
         let planner = LayoutPlanner(space: desktop.id, area: desktop.area, gaps: settings.gaps,
                                     layout: layouts[desktop.id], journal: journal)
@@ -833,11 +947,12 @@ final class Manager: NSObject, ApplicationRuntime {
         layouts[desktop.id] = plan.strip
         diagramFrames[desktop.id] = plan.frames
         snapshotWork.schedule(after: .milliseconds(800)) { [weak self] in self?.flushLayouts() }
+        let changedSpace = lastSpace != desktop.id
         lastSpace = desktop.id
         dividers.configure(plan.strip, desktop: desktop, box: settings.gaps.box(desktop.area),
                            windows: commit.participants, frames: plan.frames)
         lastIDs = [plan.focus] + ids.filter { $0 != plan.focus }
-        if !inventory.fromCache { observe(inventory.windows, floating: inventory.floating) }
+        if changedSpace || !inventory.fromCache { observe(inventory.windows, floating: inventory.floating) }
         watchFocus(ids.count > 1 ? commit.selected : nil)
     }
 
@@ -904,12 +1019,15 @@ final class Manager: NSObject, ApplicationRuntime {
         guard animation.handoff == nil else { return }
         let reason = command.map { String(describing: $0) } ?? "reconcile"
         if let eventTime, animation.isRunning {
-            // Yield to the immediate first position write before starting activation.
+            let sourcePID = animation.navigation?.source.pid
+            // A deferred focus request must not steal focus after an app switch.
             arrowFocus.submit(selected, activate: focus != actual || redirecting, reason: reason) { [weak self] in
                 guard let self, !movingWindow, spaceSync == nil, lastSpace == desktop.id,
                       layouts[desktop.id]?.current == focus, Self.noClick(since: eventTime),
                       desktop.isCurrent, desktop.contains(focus),
                       !selected.app.isTerminated, !selected.app.isHidden else { return false }
+                if let sourcePID, let front = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                   front != sourcePID && front != selected.record.pid { return false }
                 return true
             } willActivate: { [weak self] in
                 self?.focusScheduler.expect(focus, now: ProcessInfo.processInfo.systemUptime)

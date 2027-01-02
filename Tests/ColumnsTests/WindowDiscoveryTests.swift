@@ -76,3 +76,16 @@ import Testing
     #expect(probe.calls == ["scan", "currentID"])
     #expect(probe.stats.scans == 1)
 }
+
+@MainActor @Test func validatedSpaceReturnUsesLiveWindowsWithoutCountingAnArrow() throws {
+    let probe = DiscoveryProbe()
+    let discovery = probe.discovery
+    discovery.cache.enter(probe.desktop.id)
+    discovery.cache.renew(on: probe.desktop, revision: discovery.cache.revision)
+    let inventory = try #require(discovery.discover(on: probe.desktop, navigating: false, fading: nil,
+        stats: probe.stats, refresh: { windows, _ in Array(windows.reversed()) },
+        scan: { _, _, _, _ in Issue.record("Unexpected scan"); return [] },
+        currentID: { probe.desktop.id }, returning: true))
+    #expect(inventory.fromCache && inventory.windows == [2, 1])
+    #expect(probe.stats.hits == 0 && probe.stats.scans == 0)
+}

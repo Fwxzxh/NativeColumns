@@ -10,9 +10,29 @@ final class ArrowFocus {
     private var cancelled = OSAllocatedUnfairLock(initialState: false)
     private var task: Task<Void, Never>?
 
+    private var moving = false
+    private var waiting: CheckedContinuation<Void, Never>?
+
+    func setMoving(_ active: Bool) {
+        moving = active
+        if !active { resumeFocus() }
+    }
+
+    private func resumeFocus() {
+        let pending = waiting
+        waiting = nil
+        pending?.resume()
+    }
+
+    func waitForPositions() async {
+        guard moving, !Task.isCancelled else { return }
+        await withCheckedContinuation { waiting = $0 }
+    }
+
     func cancel() {
         cancelled.withLock { $0 = true }
         task?.cancel()
+        resumeFocus()
         task = nil
     }
 
@@ -20,10 +40,16 @@ final class ArrowFocus {
                 valid: @escaping @MainActor () -> Bool, willActivate: @escaping @MainActor () -> Void) {
         let target = Target(ax: window.ax, pid: window.record.pid, app: window.app)
         let steps: [Operation] = activate ? [.activate, .main, .focus, .raise] : [.raise]
-        replace { [queue] isCancelled in
+        replace { [weak self, queue] isCancelled in
             let start = CACurrentMediaTime()
             for step in steps {
+                // Activation is independent of AX. Deliver the remaining focus
+                // writes only when the position workers have drained.
+                if step == .main || (!activate && step == .raise) {
+                    await self?.waitForPositions()
+                }
                 guard !Task.isCancelled, valid() else { return }
+                if step == .main { willActivate() }
                 if step == .activate {
                     willActivate()
                     if window.app.isActive { continue }
