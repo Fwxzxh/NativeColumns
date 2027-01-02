@@ -47,16 +47,18 @@ final class OutlineView: NSView {
 
     // A Space change moves the window itself. Keep its stroke geometry and
     // color fixed, and fade the entire outline as one surface.
-    func fadeBetweenSpaces(leaving: Bool, speed: Double) {
+    func fade(leaving: Bool, speed: Double, sliding: Bool = false) {
         let fade = CABasicAnimation(keyPath: "opacity")
         fade.fromValue = leaving ? (artwork.presentation()?.opacity ?? artwork.opacity) : 0
         fade.toValue = leaving ? 0 : 1
-        fade.duration = (leaving ? 0.09 : 0.16) / min(1.5, max(0.5, speed))
-        fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        fade.duration = (sliding ? 0.075 : leaving ? 0.09 : 0.16) / min(1.5, max(0.5, speed))
+        fade.timingFunction = CAMediaTimingFunction(name: sliding ? .easeOut : .easeInEaseOut)
         fade.isRemovedOnCompletion = !leaving
         fade.fillMode = .forwards
         artwork.add(fade, forKey: "spaceFade")
     }
+
+    var slideVisible: Bool { (artwork.presentation()?.opacity ?? artwork.opacity) > 0.02 }
 
     func cancelSpaceFade() { artwork.removeAnimation(forKey: "spaceFade") }
 
@@ -71,21 +73,21 @@ final class OutlineView: NSView {
         for i in rings.indices where !clips[i].isHidden {
             let ring = rings[i]
             let fade = CABasicAnimation(keyPath: "opacity")
-            fade.fromValue = effect.rapid ? 0.78 : 0.32
+            fade.fromValue = effect.rapid ? 0.90 : 0.66
             fade.toValue = 1
-            fade.duration = effect.duration * 0.65
+            fade.duration = effect.duration * 0.52
             fade.timingFunction = CAMediaTimingFunction(name: .easeOut)
             var components: [CAAnimation] = [fade]
             if !effect.rapid {
                 // A CALayer border grows inward from its outer rim. The model
                 // always holds the final width, so the stroke stays outside the app.
                 let weight = CABasicAnimation(keyPath: "borderWidth")
-                weight.fromValue = max(1 / ring.contentsScale, ring.borderWidth * 0.42)
+                weight.fromValue = max(1 / ring.contentsScale, ring.borderWidth * 0.76)
                 weight.toValue = ring.borderWidth
                 weight.duration = effect.duration
                 weight.timingFunction = curve
                 components.append(weight)
-                if let light = accent.usingColorSpace(.sRGB)?.blended(withFraction: 0.23, of: .white) {
+                if let light = accent.usingColorSpace(.sRGB)?.blended(withFraction: 0.14, of: .white) {
                     let tint = CABasicAnimation(keyPath: "borderColor")
                     tint.fromValue = light.cgColor
                     tint.toValue = ring.borderColor
@@ -154,7 +156,7 @@ final class OutlinePanel: NSPanel {
     private var cache = CornerCache()
     private var entrance = FocusEntrance()
     private struct Style: Equatable {
-        let size: CGSize
+        var size: CGSize
         let scale: CGFloat
         let radii: [CGFloat]
         let width: CGFloat
@@ -192,6 +194,9 @@ final class OutlinePanel: NSPanel {
             CATransaction.flush()
         } else {
             setFrame(bounds, display: false)
+            // draw() compares against the last rendered size, including transient
+            // resizes during a slide. A translation alone never changes it.
+            applied?.size = bounds.size
             outline.render(size: bounds.size, scale: style.scale, radii: style.radii,
                            thickness: style.width, continuous: style.continuous, color: style.color)
         }
@@ -240,10 +245,21 @@ final class OutlinePanel: NSPanel {
     private var trackingBounds: CGRect?
     private var departing = false
 
+    var slideVisible: Bool { outline.slideVisible }
+
+    func beginSlide(preferences: Preferences) -> Bool {
+        guard isVisible, !departing, !trackingDivider, preferences.animateOutline,
+              preferences.motionStyle != .instant,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return false }
+        departing = true
+        outline.fade(leaving: true, speed: preferences.motionSpeed, sliding: true)
+        return true
+    }
+
     func fadeOutForSpaceChange(speed: Double) {
         guard isVisible, !departing else { return }
         departing = true
-        outline.fadeBetweenSpaces(leaving: true, speed: speed)
+        outline.fade(leaving: true, speed: speed)
     }
 
     func track(_ rect: CGRect, destination: CGRect, opacity: CGFloat, id: UInt32,
@@ -303,7 +319,7 @@ final class OutlinePanel: NSPanel {
         if let effect {
             if spaceArrival {
                 outline.cancelEntrance()
-                outline.fadeBetweenSpaces(leaving: false, speed: preferences.motionSpeed)
+                outline.fade(leaving: false, speed: preferences.motionSpeed)
             } else {
                 outline.animate(effect, style: preferences.motionStyle, accent: preferences.accent.color)
             }

@@ -90,3 +90,51 @@ func menuFocusReversesAtDisplayedPosition() async throws {
     show(a,b,.instant)
     #expect(animator.shown == nil)
 }
+
+@MainActor @Test(.enabled(if: ProcessInfo.processInfo.environment["NC_TEST_MENU"] == "1"))
+func menuIndicatorsFollowColumnTimingAndCancelOnScratchpad() async throws {
+    _ = NSApplication.shared
+    let item = NSStatusBar.system.statusItem(withLength: 78)
+    defer { NSStatusBar.system.removeStatusItem(item) }
+    let button = try #require(item.button)
+    button.wantsLayer = true
+    button.imagePosition = .imageTrailing
+    let animator = MenuAnimator()
+    let space = SpaceInfo(id: 1, key: "test", number: 1, current: true)
+    let a = glyph(1), b = glyph(2, offset: 600)
+    let timing = Timing(style: .smooth, distance: 1500)
+    func show(_ old: MenuGlyph?, _ new: MenuGlyph, reduce: Bool = false) {
+        animator.update(button, image: new.image(), title: "1 ", previous: space, current: space,
+                        layoutChanged: false, style: .smooth, speed: 1, reduceMotion: reduce,
+                        floating: false, fromGlyph: old, toGlyph: new, scrollTiming: timing)
+    }
+    func moving() -> [CALayer] {
+        button.layer?.sublayers?.filter { $0.animation(forKey: "position") is CAKeyframeAnimation } ?? []
+    }
+    show(nil, a)
+    try await Task.sleep(for: .milliseconds(80))
+    show(a, b)
+    #expect(moving().count == 2)
+    #expect(moving().allSatisfy { $0.animation(forKey: "position")?.duration == timing.duration })
+    try await Task.sleep(for: .milliseconds(90))
+    show(b, a)
+    #expect(moving().count == 2)
+    #expect(button.title == "1 ")
+    try await Task.sleep(for: .milliseconds(420))
+    #expect(button.image !== animator.image)
+    let outlines = button.image
+    animator.scrollEnded()
+    show(a, b)
+    #expect(button.image === outlines)
+    animator.scrollEnded()
+    try await Task.sleep(for: .milliseconds(560))
+    #expect(button.image === animator.image)
+    show(a, b, reduce: true)
+    #expect(moving().isEmpty)
+    show(b, a)
+    animator.setScratchpadVisibility(1, on: button)
+    #expect(moving().isEmpty)
+    let icon = button.image
+    try await Task.sleep(for: .milliseconds(420))
+    #expect(button.image === icon)
+}

@@ -28,3 +28,76 @@ import Foundation
     #expect(MotionLead(distance: 0).constrained(1, confirmed: [0]) == 1)
     #expect(MotionLead(distance: 80).constrained(1, confirmed: [0]) == 1)
 }
+
+@Test func busyProcessGetsOnlyOneStepOfCredit() {
+    let lead = MotionLead(distance: 1000)
+    #expect(lead.reference(confirmed: 0.2, submitted: nil) == 0.2)
+    #expect(lead.reference(confirmed: 0.2, submitted: 0.27) == 0.27)
+    let busy = lead.reference(confirmed: 0, submitted: 0.8)
+    #expect(abs(lead.constrained(1, confirmed: [busy, 0.2]) - 0.222) < 0.00001)
+    #expect(abs(lead.reference(confirmed: 0.5, submitted: 0) - 0.389) < 0.00001)
+}
+
+@Test func adaptiveMotionAcceleratesAndBrakesAcrossRefreshRates() {
+    for fps in [60.0, 120, 165] {
+        for distance in [-1908.0, 954, 3840] {
+            let timing = Timing(style: .native, distance: distance)
+            let dt = 1 / fps
+            var lead = MotionLead(distance: distance)
+            var previous = 0.0
+            var steps = [Double]()
+            for i in 1...150 {
+                let sample = lead.sample(timing, elapsed: Double(i) * dt, interval: dt, pending: [])
+                steps.append((sample.progress - previous) * abs(distance))
+                previous = sample.progress
+                if previous == 1 { break }
+            }
+            #expect(previous == 1)
+            #expect(steps.allSatisfy { $0 >= 0 && $0 <= 320.001 })
+            #expect(steps.max()! > steps[0] * 1.5)
+            #expect(steps.last! < steps.max()! * 0.25)
+        }
+    }
+}
+
+@Test func pendingWritesAndMissedCallbacksPreserveTheTail() {
+    var lead = MotionLead(distance: 1908)
+    let timing = Timing(style: .smooth, distance: 1908)
+    let dt = 1.0 / 60
+    for i in 1...10 {
+        let sample = lead.sample(timing, elapsed: Double(i) * dt, interval: dt, pending: [0])
+        #expect(sample.progress * 1908 <= 112)
+    }
+    let resumed = lead.sample(timing, elapsed: 1, interval: dt, pending: [])
+    #expect(resumed.progress < 0.2)
+    var p = resumed.progress
+    for _ in 0..<40 {
+        let next = lead.sample(timing, elapsed: 1, interval: dt, pending: [])
+        #expect(next.progress >= p)
+        p = next.progress
+    }
+    #expect(p == 1)
+}
+
+@Test func fullWidthNavigationDoesNotCruiseAtTheLimit() {
+    let timing = Timing(style: .native, distance: 1908)
+    var lead = MotionLead(distance: 1908)
+    var positions = [0]
+    for tick in 1...20 {
+        let sample = lead.sample(timing, elapsed: Double(tick) / 60, interval: 1.0 / 60, pending: [])
+        positions.append(Int((1908 * sample.progress).rounded()))
+        if sample.progress == 1 { break }
+    }
+    let steps = zip(positions.dropFirst(), positions).map { $0 - $1 }
+    #expect(positions.last == 1908)
+    #expect(steps[0] < steps[1] && steps[1] < steps[2])
+    #expect(Set(steps).count >= steps.count - 2)
+    #expect(steps.suffix(4).elementsEqual(steps.suffix(4).sorted(by: >)))
+}
+
+@Test func adaptiveRedirectKeepsIncomingVelocity() {
+    let timing = Timing(style: .native, distance: -1908, velocity: 1500)
+    var lead = MotionLead(distance: -1908)
+    let start = lead.sample(timing, elapsed: 0, interval: 1.0 / 60, pending: [])
+    #expect(abs(start.velocity - 1500) < 0.01)
+}

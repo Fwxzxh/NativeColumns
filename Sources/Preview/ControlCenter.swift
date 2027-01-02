@@ -27,7 +27,7 @@ struct MenuGlyph: Equatable {
 
     var floating: Bool { trusted && available && diagram == nil }
 
-    func image(previousWidth: CGFloat? = nil, pose: MenuPose? = nil) -> NSImage? {
+    func image(previousWidth: CGFloat? = nil, pose: MenuPose? = nil, movingIndicators: Bool = false) -> NSImage? {
         if floating { return FloatingMap.image(floatingMap, compact: compact, previousWidth: previousWidth) }
         let icon: NSImage?
         if !trusted || !available || (diagram?.count ?? 0) == 0 {
@@ -74,7 +74,7 @@ struct MenuGlyph: Equatable {
                     }
                 }
                 if let focus = state.focus { outline(focus).fill() }
-                if let marker = state.marker {
+                if !movingIndicators, let marker = state.marker {
                     NSBezierPath(roundedRect: marker, xRadius: 0.75, yRadius: 0.75).fill()
                 }
                 return true

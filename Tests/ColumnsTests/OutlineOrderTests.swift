@@ -89,6 +89,13 @@ func freeWindowDragTracksWindowServerWithoutChangingFocus() throws {
         #expect(border.outlinedID == id && !border.isKeyWindow)
         #expect(border.frame.maxY == screen.frame.maxY - observed.minY + margin)
     }
+    // Returning to the original size must restore the stroke, not just its panel.
+    target.setFrame(CGRect(x: 100, y: 100, width: 340, height: 240), display: false)
+    border.orderOut(nil)
+    border.draw(initial, id: id, owner: getpid(), windowAbove: nil, preferences: prefs)
+    let artwork = try #require(border.contentView?.layer?.sublayers?.first)
+    #expect(artwork.bounds.size == border.frame.size)
+    #expect(border.frame.size == initial.insetBy(dx: -margin, dy: -margin).size)
 }
 
 @Test func freeWindowTrackingExcludesTilingAndAuxiliaryWindows() {

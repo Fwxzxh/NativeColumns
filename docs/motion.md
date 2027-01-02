@@ -101,7 +101,9 @@ The experimental `adaptive` mode keeps the same destinations. It gives the leadi
 
 In experimental `async` mode (since 0.45), the display link sends at most one batch at a time per process. It gives priority to the leading column. If a process is still busy, the link skips the proposed position and recalculates it on the next cycle. Other apps can advance. The animation waits for the last moves to finish before it ends. An interruption can delay the next frame read until active writes finish.
 
-Since 0.46, a limit applies to shared `async` progress during moves with multiple windows. Progress can advance at most 112 points beyond the positions that Accessibility acknowledges. The calculation reserves one point for rounding. The limit applies before the manager projects columns onto the edges.
+During multi-window moves, the manager samples the selected motion curve against elapsed time. Native moves from rest blend the system curve with smoothstep to spread acceleration across the slide. Redirects preserve incoming velocity. Each callback advances by at most 1.12 refresh intervals. The distance cap is 1.85 times the average travel per refresh, clamped to 111–320 logical points. A late callback can extend the slide while preserving the braking portion of the curve.
+
+Only processes with pending writes restrict the other windows. A pending reference starts at the last acknowledged position and includes up to 111 points toward the submitted position. Other windows can advance another 111 points beyond that reference. If they have already reached the bound, they wait without reversing. These limits apply before edge projection and reserve one point for rounding.
 
 If an app is slow, the animation can take longer. The limit controls motion commands. It does not guarantee a physical distance on screen. Clicks and Reduce Motion allow an immediate finish.
 

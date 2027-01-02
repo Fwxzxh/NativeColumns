@@ -128,16 +128,6 @@ extension MenuPose {
     }
 }
 
-extension MenuGlyph {
-    var pose: MenuPose? {
-        guard trusted, available, let diagram, diagram.count > 0 else { return nil }
-        let size = CGSize(width: compact ? 22 : diagram.barWidth, height: 16)
-        let cells = diagram.cells(size: size, compact: true, focus: focus)
-        return MenuPose(cells: cells, focus: focus, compact: compact,
-                        viewport: compact ? nil : diagram.viewport(in: cells))
-    }
-}
-
 @MainActor final class MenuFocus: NSObject {
     private let stats: MenuProbeStats
     private let publish: (NSStatusBarButton, NSImage?) -> Void

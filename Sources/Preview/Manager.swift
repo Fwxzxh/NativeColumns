@@ -300,11 +300,19 @@ final class Manager: NSObject, ApplicationRuntime {
         return true
     }
 
+    private var pendingMenu: (Desktop, UInt32)?
+
     private func arrow(_ command: Command, event: Double, received: Double) {
         guard spaceSync == nil, !movingWindow, !dividers.dragging else { return }
         run(command, eventTime: event)
         Performance.shared.record(event: event, received: received)
         animation.startFirstFrame(for: event)
+        if let (desktop, focus) = pendingMenu {
+            pendingMenu = nil
+            Performance.shared.measure(.menuUpdate, enabled: true) {
+                monitor.scrollMenu(desktop, focus: focus, timing: animation.timing)
+            }
+        }
     }
 
     private func register(_ bindings: [Shortcut]) -> Bool {
@@ -503,7 +511,12 @@ final class Manager: NSObject, ApplicationRuntime {
                 return
             }
         }
-        monitor.syncMenuSpace()
+        // The active-Space observer handles real switches. An expected
+        // activation on this strip needs no Space list or delayed retries.
+        let expected = animation.navigation?.destination.pid
+        if expected == nil || expected != (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?.processIdentifier {
+            monitor.syncMenuSpace()
+        }
         focusScheduler.cancelFirstWindow()
         guard let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
               app.activationPolicy == .regular, !managedOwners.contains(app.processIdentifier),
@@ -851,7 +864,11 @@ final class Manager: NSObject, ApplicationRuntime {
                                                     began: eventTime)
         }
         if animation.isRunning, !reflow {
-            stats.measure(.menuUpdate, enabled: arrow) { monitor.scrollMenu(desktop, focus: focus) }
+            if arrow && config.writeMode == .async {
+                pendingMenu = (desktop, focus)
+            } else {
+                monitor.scrollMenu(desktop, focus: focus, timing: animation.timing)
+            }
         }
         // Mail can spend hundreds of milliseconds resigning key status. Its
         // synchronous AX position writes must finish before deactivation.

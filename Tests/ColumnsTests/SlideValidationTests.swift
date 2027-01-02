@@ -53,3 +53,19 @@ import Testing
     }
     await next.value
 }
+
+
+@MainActor @Test func slideChecksCurrentDesktopBeforeWriting() {
+    let desktop = Desktop(id: 7, area: .zero)
+    var reads = 0
+    func fullCheck() -> UInt64 { reads += 1; return 8 }
+    let moving = desktop.allowsSlide(final: false, screens: 1, active: 7, current: fullCheck())
+    #expect(moving)
+    #expect(reads == 0)
+    let landing = desktop.allowsSlide(final: true, screens: 1, active: 7, current: fullCheck())
+    #expect(!landing)
+    #expect(reads == 1)
+    #expect(!desktop.allowsSlide(final: false, screens: 2, active: 7, current: 7))
+    #expect(!desktop.allowsSlide(final: false, screens: 1, active: 8, current: 8))
+    #expect(desktop.allowsSlide(final: false, screens: 1, active: nil, current: 7))
+}

@@ -7,6 +7,23 @@ typealias AXID = @convention(c) (AXUIElement, UnsafeMutablePointer<UInt32>) -> I
 struct Desktop {
     let id: UInt64
     let area: CGRect
+    // The slide already has a validated desktop. Avoid rebuilding the
+    // managed display dictionaries for every intermediate position.
+    private typealias ActiveSpace = @convention(c) (Int32) -> UInt64
+    private static let activeSpace = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "SLSGetActiveSpace")
+        .map { unsafeBitCast($0, to: ActiveSpace.self) }
+
+    func allowsSlide(final: Bool) -> Bool {
+        allowsSlide(final: final, screens: NSScreen.screens.count,
+                    active: Self.activeSpace?(cid), current: Self.currentID())
+    }
+
+    func allowsSlide(final: Bool, screens: Int, active: @autoclosure () -> UInt64?,
+                     current: @autoclosure () -> UInt64?) -> Bool {
+        guard screens == 1 else { return false }
+        return (!final && active() == id) || current() == id
+    }
+
     static func currentID() -> UInt64? {
         guard let displays = readDisplays(cid)?.takeRetainedValue() as? [[String: Any]], displays.count == 1,
               let space = displays.first?["Current Space"] as? [String: Any],

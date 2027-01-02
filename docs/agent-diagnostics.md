@@ -88,7 +88,7 @@ The isolated test retains the previous animation. It does not reproduce the AX w
 
 ### Field test: Focus indicator cadence
 
-The manager now sets the final indicator image directly. The table shows four variants from the previous experiment. The 30 and 60 Hz limits applied only to the icon. The manager no longer supports these variants.
+The manager animates the focus and viewport layers over a reusable template and restores the native image after scrolling settles. The table shows four variants from the previous experiment. The 30 and 60 Hz limits applied only to the icon. The manager no longer supports these variants.
 
 **Local baseline:** Release, macOS 27.2.1, 2560 × 1440 at 165 Hz, `spring`, speed 1, `async` mode.
 
@@ -170,10 +170,10 @@ Compare only runs that use the same protocol.
 
 To compare starts from rest against a baseline without a bridge, use `docs/baselines/immediate-normal.json` in `report`. The `docs/baselines/immediate-burst.json` baseline covers the previous continuous navigation behavior.
 
-The manager schedules one extra attempt after one display interval. The first real callback, a new target, or motion cancellation cancels the attempt. If the first write is still pending, the manager neither waits nor retries. The bridge uses the same curve and does not restart the clock.
+The manager schedules one extra attempt after one display interval. The first real callback, a new target, or motion cancellation cancels the attempt. If a process still has a write pending, the manager skips that process and submits positions to the others. The bridge uses the same curve and does not restart the clock.
 
 - `navigation.bridgeSubmissions` counts bridge frames that submitted at least one position task. It does not establish that the display showed the frame.
-- `navigation.bridgeBusy` counts attempts that the manager skipped because a process still had pending work.
+- `navigation.bridgeBusy` counts attempts that found at least one process with pending work. Other processes may still receive updates during that attempt.
 
 Both counters are cumulative. They exclude attempts canceled before they ran. `eventToWrite` measures only the start.
 

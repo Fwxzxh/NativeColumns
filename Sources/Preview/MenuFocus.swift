@@ -34,3 +34,106 @@ struct MenuPose: Equatable, Sendable {
         return CGRect(x: box.minX + x, y: box.minY, width: width, height: 2.5)
     }
 }
+
+extension MenuGlyph {
+    var pose: MenuPose? {
+        guard trusted, available, let diagram, diagram.count > 0 else { return nil }
+        let size = CGSize(width: compact ? 22 : diagram.barWidth, height: 16)
+        let cells = diagram.cells(size: size, compact: true, focus: focus)
+        return MenuPose(cells: cells, focus: focus, compact: compact,
+                        viewport: compact ? nil : diagram.viewport(in: cells))
+    }
+}
+
+// Keep the native template and title stationary. Core Animation moves only
+// the two indicators, without publishing a new status item on every frame.
+@MainActor final class MenuIndicatorMotion {
+    private let fill = CALayer()
+    private let marker = CALayer()
+    private let finish = DeferredWork()
+    private var background: MenuGlyph?
+    private var restore: DeferredWork.Action?
+
+    func settled() {
+        guard restore != nil else { return }
+        finish.schedule(after: .milliseconds(500)) { [weak self] in self?.restore?() }
+    }
+
+    func cancel() {
+        finish.cancel()
+        restore = nil
+        background = nil
+        for layer in [fill, marker] {
+            layer.removeAllAnimations()
+            layer.removeFromSuperlayer()
+        }
+    }
+
+    func move(_ button: NSStatusBarButton, from old: MenuGlyph, to next: MenuGlyph,
+              final: NSImage, timing: Timing, following: Bool) -> Bool {
+        guard timing.duration > 0, let parent = button.layer, let cell = button.cell,
+              let a = old.pose, var b = next.pose, let start = a.focus, let end = b.focus,
+              start != end || a.marker != b.marker, (a.marker == nil) == (b.marker == nil)
+        else { return false }
+        let icon = cell.imageRect(forBounds: button.bounds)
+        guard icon.width > 0, icon.height > 0 else { return false }
+        let x = icon.midX - final.size.width / 2
+        let y = icon.midY - final.size.height / 2
+        var color: CGColor?
+        button.effectiveAppearance.performAsCurrentDrawingAppearance { color = NSColor.labelColor.cgColor }
+        let samples = (0...32).map { timing.sample(at: timing.duration * Double($0) / 32).progress }
+        func place(_ layer: CALayer, _ source: CGRect, _ target: CGRect, radius: CGFloat) {
+            func local(_ rect: CGRect) -> CGRect {
+                let top = y + rect.minY
+                let bottom = button.bounds.height - top - rect.height
+                return CGRect(x: x + rect.minX, y: parent.isGeometryFlipped ? top : bottom,
+                              width: rect.width, height: rect.height)
+            }
+            let origin = layer.presentation()?.frame ?? local(source)
+            let destination = local(target)
+            layer.backgroundColor = color
+            layer.cornerRadius = radius
+            layer.frame = destination
+            if layer.superlayer == nil { parent.addSublayer(layer) }
+            let shift = CAKeyframeAnimation(keyPath: "position")
+            let resize = CAKeyframeAnimation(keyPath: "bounds")
+            shift.values = samples.map { t in
+                NSValue(point: CGPoint(x: origin.midX + (destination.midX - origin.midX) * t,
+                                       y: origin.midY + (destination.midY - origin.midY) * t))
+            }
+            resize.values = samples.map { t in
+                NSValue(rect: CGRect(x: 0, y: 0, width: origin.width + (destination.width - origin.width) * t,
+                                     height: origin.height + (destination.height - origin.height) * t))
+            }
+            for animation in [shift, resize] {
+                animation.duration = timing.duration
+                layer.add(animation, forKey: animation.keyPath)
+            }
+        }
+        place(fill, start, end, radius: min(1.7, end.width / 3, end.height / 3))
+        if let source = a.marker, let target = b.marker {
+            place(marker, source, target, radius: 0.75)
+        }
+        b.focus = nil
+        // Reuse the outlines across consecutive moves. Compact diagrams can
+        // pan to a different set of cells even when the layout is unchanged.
+        let size = CGSize(width: final.size.width, height: 16)
+        if background?.diagram?.cells(size: size, compact: true, focus: background?.focus) !=
+            next.diagram?.cells(size: size, compact: true, focus: next.focus) || background == nil {
+            button.image = next.image(pose: b, movingIndicators: true)
+        }
+        background = next
+        finish.cancel()
+        let complete: DeferredWork.Action = { [weak self, weak button] in
+            self?.cancel()
+            button?.image = final
+        }
+        if following {
+            restore = complete
+        } else {
+            restore = nil
+            finish.schedule(after: .milliseconds(Int(ceil(timing.duration * 1000))), complete)
+        }
+        return true
+    }
+}

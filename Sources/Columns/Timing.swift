@@ -56,6 +56,17 @@ public struct Timing: Sendable {
         return (p, slope * distance / duration)
     }
 
+    // Spread the native curve's early speed peak over the middle of a
+    // column move. Preserve the exact initial velocity on redirects.
+    func columnSample(at elapsed: Double) -> (progress: Double, velocity: Double) {
+        let base = sample(at: elapsed)
+        guard style == .native, incoming == 0, duration > 0, elapsed < duration else { return base }
+        let t = max(0, elapsed / duration)
+        let smooth = t * t * (3 - 2 * t)
+        let slope = 6 * t * (1 - t) * distance / duration
+        return (0.4 * base.progress + 0.6 * smooth, 0.4 * base.velocity + 0.6 * slope)
+    }
+
     private static let controls: (Double,Double,Double,Double) = {
         let function = CAMediaTimingFunction(name: .default)
         var a: [Float] = [0,0], b: [Float] = [0,0]

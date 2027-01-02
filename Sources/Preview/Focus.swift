@@ -45,14 +45,59 @@ final class FocusMonitor: NSObject {
     }
 
     func setScrolling(_ moving: Bool) {
+        let wasScrolling = scrolling
         scrolling = moving
         if moving {
             setDragTarget(nil)
             missionOutline.stop()
             tabs.hide()
             pending?.cancel()
-            border.orderOut(nil)
-        } else { schedule() }
+            landingCheck.cancel()
+            // A cold start can block the main loop through the first async
+            // window move. Withdraw the old panel before submitting that move.
+            let cold = firstSlide
+            firstSlide = false
+            guard !cold, let screen = border.screen, border.beginSlide(preferences: preferences) else {
+                border.orderOut(nil)
+                return
+            }
+            // The first async position write can precede the first display tick.
+            // Submit the fade now and follow only while the stroke is visible.
+            CATransaction.flush()
+            slideSampler.start(refreshRate: screen.maximumFramesPerSecond) { [weak self] in
+                guard let self else { return }
+                guard border.isVisible, border.slideVisible, let id = border.outlinedID,
+                      let frame = Window.serverBounds(id) else {
+                    slideSampler.stop()
+                    border.orderOut(nil)
+                    return
+                }
+                border.followDrag(frame, gap: CGFloat(preferences.borderGap))
+            }
+        } else {
+            slideSampler.stop()
+            if wasScrolling {
+                border.orderOut(nil)
+                menuAnimator.scrollEnded()
+            }
+            schedule()
+        }
+    }
+
+    private var firstSlide = true
+    private let slideSampler = DividerSampler()
+    private let landingCheck = DeferredWork()
+
+    // AX can acknowledge a move before WindowServer publishes the final frame.
+    // Check just this window, even when no further AX notification arrives.
+    private func verifyLanding(_ id: UInt32) {
+        landingCheck.poll(delaysMS: [32, 80, 200]) { [weak self] in
+            guard let self, !scrolling, !overview.suspended, !scratchpadAnimating(),
+                  !border.trackingDivider, border.isVisible, border.outlinedID == id,
+                  NSEvent.pressedMouseButtons == 0, let rect = Window.serverBounds(id) else { return false }
+            border.followDrag(rect, gap: CGFloat(preferences.borderGap))
+            return true
+        }
     }
 
     private var status: NSStatusItem?
@@ -88,10 +133,10 @@ final class FocusMonitor: NSObject {
         }
     }
 
-    func scrollMenu(_ desktop: Desktop, focus: UInt32) {
+    func scrollMenu(_ desktop: Desktop, focus: UInt32, timing: Timing) {
         guard scrolling, let current = glyphSpace, current.id == desktop.id,
               predictedOrigin == nil, let button = status?.button else { return }
-        updateMenu(button, current: current, desktop: desktop, trusted: preferences.trusted, focus: focus)
+        updateMenu(button, current: current, desktop: desktop, trusted: preferences.trusted, focus: focus, scrollTiming: timing)
     }
     private var glyph: MenuGlyph?
     private var glyphSpace: SpaceInfo?
@@ -199,7 +244,7 @@ final class FocusMonitor: NSObject {
     }
 
     private func updateMenu(_ button: NSStatusBarButton, current: SpaceInfo?, desktop: Desktop?,
-                            trusted: Bool, focus: UInt32?, arrival: CFTimeInterval? = nil) {
+                            trusted: Bool, focus: UInt32?, arrival: CFTimeInterval? = nil, scrollTiming: Timing? = nil) {
         if trusted, current?.id == predictedOrigin, predictedOrigin != nil { return }
         let width: CGFloat = MenuGlyph.itemWidth(compact: preferences.compactBar, numbered: preferences.showSpaceNumber)
         if status?.length != width { status?.length = width }
@@ -231,7 +276,8 @@ final class FocusMonitor: NSObject {
                                 previous: glyphSpace, current: current, layoutChanged: !same,
                                 style: next.canAnimate(from: glyph) ? preferences.motionStyle : .instant, speed: preferences.motionSpeed,
                                 reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-                                floating: next.floating, arrival: arrival)
+                                floating: next.floating, arrival: arrival,
+                                fromGlyph: glyph, toGlyph: next, scrollTiming: scrollTiming)
             glyph = next
         }
         glyphSpace = current
@@ -421,6 +467,7 @@ final class FocusMonitor: NSObject {
             // Show the known window immediately, then reconcile AX focus and Z order.
             border.draw(rect, id: id, owner: app.processIdentifier, windowAbove: nil, preferences: preferences)
             CATransaction.flush()
+            verifyLanding(id)
             schedule(after: 0)
             return
         }
@@ -429,6 +476,7 @@ final class FocusMonitor: NSObject {
     }
 
     @objc private func changed(_ notification: Notification) {
+        landingCheck.cancel()
         setDragTarget(nil)
         if notification.name == NSWorkspace.activeSpaceDidChangeNotification {
             spaceOutline.begin()
@@ -781,8 +829,10 @@ final class FocusMonitor: NSObject {
                 let phase = spaceOutline.draw(at: CACurrentMediaTime())
                 if phase == .waiting && animateSpaceOutline { return }
                 let above = index > 0 ? rows[index - 1]["kCGWindowNumber"] as? UInt32 : nil
+                let arriving = !border.isVisible || border.outlinedID != id
                 border.draw(frame, id: id, owner: owner, windowAbove: above, preferences: preferences,
                             restoring: wasSuspended, spaceArrival: phase == .arrival)
+                if arriving && border.isVisible { verifyLanding(id) }
                 if freeWindow && border.isVisible { nextDragTarget = id }
             } else {
                 border.orderOut(nil)

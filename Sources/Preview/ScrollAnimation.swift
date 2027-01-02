@@ -10,15 +10,17 @@ final class ScrollAnimation: NSObject {
         let resize: ReflowPath?
         var last: CGRect
         var confirmed: CGFloat = 0
+        var submitted: CGFloat?
     }
 
     private var link: CADisplayLink?
     private var clock = SlideClock()
     private let bridgeWork = DeferredWork()
+    private var submittedBatch = false
     private var desktop: Desktop?
     private var slides: [Slide] = []
     private var progress: Double = 0
-    private var timing = Timing(style: .instant, distance: 0)
+    private(set) var timing = Timing(style: .instant, distance: 0)
     private var velocity = 0.0
     private var mode = WriteMode.serial
     private let workers = AsyncBatch<PositionJob, PositionResult>()
@@ -121,7 +123,7 @@ final class ScrollAnimation: NSObject {
         let carry = !resizing && self.desktop?.id == desktop.id ? velocity : nil
         var interrupted: [UInt32: CGFloat] = [:]
         if self.desktop?.id == desktop.id {
-            for slide in slides where slide.resize == nil { interrupted[slide.window.id] = slide.path.logicalX(progress) }
+            for slide in slides where slide.resize == nil { interrupted[slide.window.id] = slide.path.logicalX(self.mode == .async ? slide.confirmed : progress) }
         }
         let reuse = animate && isRunning && self.desktop?.id == desktop.id
         if reuse {
@@ -182,6 +184,7 @@ final class ScrollAnimation: NSObject {
         let delta = slides.map { $0.path.target.minX - $0.path.startX }
             .max { abs($0) < abs($1) } ?? travel
         lead = MotionLead(distance: delta)
+        intervalMs = 1000 / Double(max(1, screen.maximumFramesPerSecond))
         // Keep the short timing for resizes, but allow enough frames for long slides.
         let distance = reflow ? copysign(max(320, abs(delta)), delta) : delta
         timing = Timing(style: style, speed: speed, distance: distance,
@@ -208,7 +211,7 @@ final class ScrollAnimation: NSObject {
         }
     }
 
-    // Run after focus and menu setup. Submit through the same per-PID workers as a display tick.
+    // Submit through the display tick’s per-PID workers before updating the menu.
     func startFirstFrame(for event: Double) {
         guard clock.isArmed, let desktop, link != nil, NSEvent.pressedMouseButtons == 0,
               !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
@@ -226,16 +229,16 @@ final class ScrollAnimation: NSObject {
     private func bridgeFirstFrame() {
         guard let desktop, link != nil, mode == .async, NSEvent.pressedMouseButtons == 0,
               !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else { return }
-        guard !workers.hasUnfinishedWork else {
+        if workers.hasUnfinishedWork {
             Performance.shared.bridgeBusy += 1
-            return
         }
         guard let elapsed = clock.bridge(at: CACurrentMediaTime()) else { return }
         renderStartup(elapsed: elapsed, desktop: desktop)
-        if !workers.isEmpty { Performance.shared.bridgeSubmissions += 1 }
+        if submittedBatch { Performance.shared.bridgeSubmissions += 1 }
     }
 
     private func renderStartup(elapsed: Double, desktop: Desktop) {
+        submittedBatch = false
         let done = render(elapsed: elapsed, desktop: desktop, immediate: false)
         guard link != nil else { return }
         if done { finish() }
@@ -274,7 +277,7 @@ final class ScrollAnimation: NSObject {
         let sample = timing.sample(at: elapsed)
         progress = sample.progress
         velocity = sample.velocity
-        if mode != .serial { return renderParallel(desktop, immediate: immediate) }
+        if mode != .serial { return renderParallel(desktop, elapsed: elapsed, immediate: immediate) }
         var verifiedSpace = false
         for index in slides.indices {
             let i = velocity > 0 ? slides.count - 1 - index : index
@@ -325,15 +328,24 @@ struct PositionJob: @unchecked Sendable {
 }
 
 extension ScrollAnimation {
-    private func renderParallel(_ desktop: Desktop, immediate: Bool) -> Bool {
+    private func renderParallel(_ desktop: Desktop, elapsed: Double, immediate: Bool) -> Bool {
         if mode == .async {
-            guard Desktop.currentID() == desktop.id else { cancel(); return false }
-            if !accept(workers.collect()) || immediate { return settle(desktop) }
-            if slides.count > 1 {
-                let next = lead.constrained(progress, confirmed: slides.map(\.confirmed))
-                Performance.shared.motion.leadLimited = next != progress
-                progress = next
+            if !accept(workers.collect()) || immediate {
+                guard desktop.isCurrent else { cancel(); return false }
+                return settle(desktop)
             }
+            if slides.count > 1 {
+                let pending = slides.compactMap { slide -> CGFloat? in
+                    guard let submitted = slide.submitted else { return nil }
+                    return lead.reference(confirmed: slide.confirmed, submitted: submitted)
+                }
+                let next = lead.sample(timing, elapsed: elapsed, interval: intervalMs / 1000,
+                                       pending: pending)
+                Performance.shared.motion.leadLimited = next.limited
+                progress = next.progress
+                velocity = next.velocity
+            }
+            guard desktop.allowsSlide(final: progress >= 1) else { cancel(); return false }
         }
         var jobs: [PositionJob] = []
         for index in slides.indices {
@@ -358,7 +370,12 @@ extension ScrollAnimation {
         if mode == .async {
             // Compare against acknowledged positions. Even if a reversal returns
             // to the last acknowledged frame, wait for the in-flight move first.
-            Performance.shared.motion.deferredPositions = workers.submit(jobs, pid: { $0.pid }) { $0.write() }
+            for job in jobs where !workers.isBusy(job.pid) {
+                slides[job.index].submitted = job.progress
+            }
+            let deferred = workers.submit(jobs, pid: { $0.pid }) { $0.write() }
+            submittedBatch = jobs.count > deferred
+            Performance.shared.motion.deferredPositions = deferred
             return progress >= 1 && workers.isEmpty
         }
         guard !jobs.isEmpty else { return progress >= 1 }
@@ -383,6 +400,7 @@ extension ScrollAnimation {
             Performance.shared.moved(at: first)
         }
         for (job, result) in results {
+            slides[job.index].submitted = nil
             let write = result.write
             Performance.shared.motion.record(write)
             if write.success {

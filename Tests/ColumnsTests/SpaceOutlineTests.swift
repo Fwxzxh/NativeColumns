@@ -30,11 +30,11 @@ import Testing
                 thickness: 3, continuous: true, color: NSColor.systemBlue.cgColor)
     let artwork = try #require(view.layer?.sublayers?.first)
     let ring = try #require(artwork.sublayers?.first?.sublayers?.first)
-    for leaving in [true, false] {
-        view.fadeBetweenSpaces(leaving: leaving, speed: 1)
+    for (leaving, sliding, duration) in [(true, false, 0.09), (false, false, 0.16), (true, true, 0.075)] {
+        view.fade(leaving: leaving, speed: 1, sliding: sliding)
         let fade = try #require(artwork.animation(forKey: "spaceFade") as? CABasicAnimation)
         #expect(fade.keyPath == "opacity")
-        #expect(fade.duration == (leaving ? 0.09 : 0.16))
+        #expect(fade.duration == duration)
         #expect(fade.isRemovedOnCompletion == !leaving)
         #expect(ring.borderWidth == 3)
         #expect(artwork.bounds.size == view.bounds.size)

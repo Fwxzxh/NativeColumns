@@ -145,6 +145,8 @@ struct MenuMotion {
 @MainActor final class MenuAnimator {
     private let viewport = CALayer()
     private let scratchpad = CALayer()
+    private let focusMotion = MenuIndicatorMotion()
+    func scrollEnded() { focusMotion.settled() }
 
     private var scratchpadIcon: NSImage?
     private var scratchpadEmpty: Bool?
@@ -162,6 +164,7 @@ struct MenuMotion {
             return
         }
         if scratchpadEmpty != empty {
+            focusMotion.cancel()
             if viewport.superlayer != nil { stop(button) }
             scratchpadEmpty = empty
             let name = empty ? "square.stack.3d.up" : "square.stack.3d.up.fill"
@@ -289,7 +292,8 @@ struct MenuMotion {
     func update(_ button: NSStatusBarButton, image: NSImage?, title: String,
                 previous: SpaceInfo?, current: SpaceInfo?, layoutChanged: Bool,
                 style: MotionStyle, speed: Double, reduceMotion: Bool, floating: Bool,
-                arrival: CFTimeInterval? = nil) {
+                arrival: CFTimeInterval? = nil, fromGlyph: MenuGlyph? = nil,
+                toGlyph: MenuGlyph? = nil, scrollTiming: Timing? = nil) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
@@ -302,6 +306,15 @@ struct MenuMotion {
         let visibilityChanged = self.title.isEmpty != title.isEmpty
         self.image = image
         self.title = title
+        if animate, !layoutChanged, previous != nil, previous?.id == current?.id,
+           previousTitle == title, viewport.superlayer == nil, scratchpadIcon == nil,
+           let fromGlyph, let toGlyph, fromGlyph.compact == toGlyph.compact,
+           let image, focusMotion.move(button, from: fromGlyph, to: toGlyph, final: image,
+                                      timing: scrollTiming ?? Timing(style: style, speed: speed, distance: 360),
+                                      following: scrollTiming != nil) {
+            return
+        }
+        focusMotion.cancel()
         if let scratchpadIcon {
             button.image = scratchpadIcon
             button.title = title
