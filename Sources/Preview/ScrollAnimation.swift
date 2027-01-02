@@ -23,6 +23,7 @@ final class ScrollAnimation: NSObject {
     private var progress: Double = 0
     private(set) var timing = Timing(style: .instant, distance: 0)
     private var velocity = 0.0
+    private var slideDistance: CGFloat = 0
     private var mode = WriteMode.serial
     private let workers = AsyncBatch<PositionJob, PositionResult>()
     private var lead = MotionLead(distance: 0)
@@ -126,8 +127,17 @@ final class ScrollAnimation: NSObject {
         let resizing = slides.contains { $0.resize != nil }
         let carry = !resizing && self.desktop?.id == desktop.id ? velocity : nil
         var interrupted: [UInt32: CGFloat] = [:]
+        var redirects: [UInt32: ColumnPath] = [:]
         if self.desktop?.id == desktop.id {
-            for slide in slides where slide.resize == nil { interrupted[slide.window.id] = slide.path.logicalX(self.mode == .async ? slide.confirmed : progress) }
+            for slide in slides where slide.resize == nil {
+                let id = slide.window.id
+                interrupted[id] = slide.path.logicalX(self.mode == .async ? slide.confirmed : progress)
+                if self.mode == .async, mode == .async, eventTime != nil, !reflow, !resizing,
+                   arrivals.isEmpty, !slide.recovery.catchingUp, !slide.recovery.exhausted,
+                   let target = frames[id] {
+                    redirects[id] = slide.path.redirected(at: progress, to: target, in: desktop.area, travel: travel)
+                }
+            }
         }
         let reuse = animate && isRunning && self.desktop?.id == desktop.id
         if reuse {
@@ -143,7 +153,7 @@ final class ScrollAnimation: NSObject {
             guard let target = frames[window.id] else { continue }
             let start = window.record.frame
             guard start != target || interrupted[window.id] != nil else { continue }
-            let path = ColumnPath(current: start, target: target, area: desktop.area,
+            let path = redirects[window.id] ?? ColumnPath(current: start, target: target, area: desktop.area,
                                   travel: travel, interruptedX: interrupted[window.id])
             let end = path.frame(1)
             // Size the new window once. Only its position follows the shared
@@ -187,6 +197,7 @@ final class ScrollAnimation: NSObject {
         Performance.shared.motion.beginTransition()
         let delta = slides.map { $0.path.target.minX - $0.path.startX }
             .max { abs($0) < abs($1) } ?? travel
+        slideDistance = delta
         lead = MotionLead(distance: delta)
         intervalMs = 1000 / Double(max(1, screen.maximumFramesPerSecond))
         // Keep the short timing for resizes, but allow enough frames for long slides.
@@ -278,10 +289,11 @@ final class ScrollAnimation: NSObject {
 
     // Keep focus handoff and teardown outside the frame timing.
     private func render(elapsed: Double, desktop: Desktop, immediate: Bool) -> Bool {
+        let previous = progress
         let sample = timing.sample(at: elapsed)
         progress = sample.progress
         velocity = sample.velocity
-        if mode != .serial { return renderParallel(desktop, elapsed: elapsed, immediate: immediate) }
+        if mode != .serial { return renderParallel(desktop, elapsed: elapsed, immediate: immediate, previous: previous) }
         var verifiedSpace = false
         for index in slides.indices {
             let i = velocity > 0 ? slides.count - 1 - index : index
@@ -361,7 +373,7 @@ struct PositionJob: @unchecked Sendable {
 }
 
 extension ScrollAnimation {
-    private func renderParallel(_ desktop: Desktop, elapsed: Double, immediate: Bool) -> Bool {
+    private func renderParallel(_ desktop: Desktop, elapsed: Double, immediate: Bool, previous: Double) -> Bool {
         if mode == .async {
             _ = accept(workers.collect())
             if immediate {
@@ -383,8 +395,10 @@ extension ScrollAnimation {
         }
         var jobs: [PositionJob] = []
         var catchingUp = false
+        // A braking frame can still move right after its velocity turns left.
+        let rightward = (progress - previous) * slideDistance > 0
         for index in slides.indices {
-            let i = velocity > 0 ? slides.count - 1 - index : index
+            let i = rightward ? slides.count - 1 - index : index
             let slide = slides[i]
             // Save the last retry for the actual destination. Other processes
             // continue to receive their normal frames in the meantime.

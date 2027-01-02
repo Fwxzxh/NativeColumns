@@ -73,6 +73,18 @@ struct Window {
         return frame
     }
 
+    // CGWindowList includes the translation of the whole Space during
+    // Mission Control. Use the local frame before testing visibility or
+    // deriving a column path. Keep the list as a fallback on older systems.
+    static func navigationFrame(_ id: UInt32, listed: CGRect, area: CGRect) -> CGRect? {
+        navigationFrame(listed: listed, local: bounds == nil ? nil : serverBounds(id), area: area)
+    }
+
+    nonisolated static func navigationFrame(listed: CGRect, local: CGRect?, area: CGRect) -> CGRect? {
+        let frame = local ?? listed
+        return !frame.isEmpty && frame.intersects(area) ? frame : nil
+    }
+
     static var gaps = Gaps()
     static var rules: [WindowRule] = []
     static var originalSize: ((UInt32, NSRunningApplication) -> CGSize?)?
@@ -254,9 +266,8 @@ struct Window {
                   let app = NSRunningApplication(processIdentifier: pid), app.activationPolicy == .regular,
                   let launch = app.launchDate, !app.isHidden,
                   let dict = row["kCGWindowBounds"] as? NSDictionary,
-                  let frame = CGRect(dictionaryRepresentation: dict),
-                  frame.width > 0, frame.height > 0, frame.intersects(desktop.area),
-                  desktop.contains(id) else { continue }
+                  let listed = CGRect(dictionaryRepresentation: dict), desktop.contains(id),
+                  let frame = navigationFrame(id, listed: listed, area: desktop.area) else { continue }
             if cache[pid] == nil { cache[pid] = elements(pid) }
             guard let ax = cache[pid]?[id] else {
                 if id != fading || !isFading(row) { pending() }
@@ -352,8 +363,8 @@ extension Window {
                   row["kCGWindowLayer"] as? Int == 0,
                   !w.app.isTerminated, !w.app.isHidden, desktop.contains(id),
                   let dict = row["kCGWindowBounds"] as? NSDictionary,
-                  let rect = CGRect(dictionaryRepresentation: dict),
-                  rect.intersects(desktop.area), !rect.isEmpty else { return nil }
+                  let listed = CGRect(dictionaryRepresentation: dict),
+                  let rect = navigationFrame(id, listed: listed, area: desktop.area) else { return nil }
             let updated = SavedWindow(space: desktop.id, id: id, pid: w.record.pid,
                                       launch: w.record.launch, frame: rect)
             result.append(Window(app: w.app, ax: w.ax, record: updated))

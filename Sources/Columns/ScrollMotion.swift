@@ -23,13 +23,29 @@ public struct ColumnPath {
     public let startX: CGFloat
     public let target: CGRect
     private let area: CGRect
+    private static let maxLip: CGFloat = 5
 
     public init(current: CGRect, target: CGRect, area: CGRect, travel: CGFloat, interruptedX: CGFloat?) {
         self.area = area
         self.target = target
         let expected = interruptedX ?? (target.minX - travel)
         let projected = Self.project(expected, width: target.width, area: area)
-        startX = abs(projected - current.minX) <= 2 ? expected : current.minX
+        // Several logical positions share the same narrow edge strip.
+        // A different exposed lip must not pull a distant column forward.
+        let parkedLeft = expected + target.width <= area.minX &&
+            current.maxX <= area.minX + Self.maxLip && current.maxX > area.minX
+        let parkedRight = expected >= area.maxX &&
+            current.minX >= area.maxX - Self.maxLip && current.minX < area.maxX
+        startX = parkedLeft || parkedRight || abs(projected - current.minX) <= 2 ? expected : current.minX
+    }
+
+    // A snapshot can lag the last submitted move by one refresh. Rebase
+    // uniform translations on the shared playhead, including parked tiles.
+    public func redirected(at progress: Double, to destination: CGRect,
+                           in bounds: CGRect, travel: CGFloat) -> ColumnPath? {
+        guard bounds == area, target.offsetBy(dx: travel, dy: 0) == destination else { return nil }
+        return ColumnPath(current: frame(progress), target: destination, area: area,
+                          travel: travel, interruptedX: logicalX(progress))
     }
 
     // Follow the trailing edge of the previous column, including when a
@@ -48,7 +64,7 @@ public struct ColumnPath {
     // WindowServer. More distant columns tuck behind the nearest edge.
     private static func project(_ x: CGFloat, width: CGFloat, area: CGRect) -> CGFloat {
         let distance = max(0, x - area.maxX, area.minX - (x + width))
-        let lip = max(1, 5 - floor(distance / max(1, area.width / 4)))
+        let lip = max(1, maxLip - floor(distance / max(1, area.width / 4)))
         return min(area.maxX - lip, max(area.minX + lip - width, x))
     }
 

@@ -26,8 +26,10 @@ public struct Timing: Sendable {
         self.distance = distance
         let scale = min(1.2, max(0.72, pow(abs(distance) / 1274, 0.20)))
         let seconds = (style == .smooth ? 0.30 : 0.25) * scale / min(1.5, max(0.5, speed))
-        duration = self.style == .instant || abs(distance) < 1 ? 0 : seconds
-        incoming = duration > 0 ? (velocity ?? 0) * seconds / distance : 0
+        let speedIn = velocity ?? 0
+        let reversing = self.style == .native && speedIn * distance < 0
+        duration = self.style == .instant || abs(distance) < 1 ? 0 : seconds * (reversing ? 0.88 : 1)
+        incoming = duration > 0 ? speedIn * duration / distance : 0
     }
 
     // Velocity is in points/second, with its sign in screen coordinates.
@@ -59,12 +61,29 @@ public struct Timing: Sendable {
     // Spread the native curve's early speed peak over the middle of a
     // column move. Preserve the exact initial velocity on redirects.
     func columnSample(at elapsed: Double) -> (progress: Double, velocity: Double) {
-        let base = sample(at: elapsed)
-        guard style == .native, incoming == 0, duration > 0, elapsed < duration else { return base }
+        guard style == .native, duration > 0, elapsed < duration else { return sample(at: elapsed) }
         let t = max(0, elapsed / duration)
         let smooth = t * t * (3 - 2 * t)
-        let slope = 6 * t * (1 - t) * distance / duration
-        return (0.4 * base.progress + 0.6 * smooth, 0.4 * base.velocity + 0.6 * slope)
+        let slope = 6 * t * (1 - t)
+        if incoming == 0 {
+            let base = sample(at: elapsed)
+            return (0.4 * base.progress + 0.6 * smooth, 0.4 * base.velocity + 0.6 * slope * distance / duration)
+        }
+        // Cubic Hermite is monotone up to an initial slope of three.
+        // Dissipate any excess speed without crossing the destination.
+        if incoming > 3 {
+            let remaining = 1 - t
+            let excess = incoming - 3
+            let weight = remaining * remaining * exp(-excess * t)
+            return (1 - remaining * weight, weight * (3 + excess * remaining) * distance / duration)
+        }
+        // On reversal, fade momentum before accelerating back. The maximum
+        // of u(1-u)^2 is 4/27, so the extra excursion stays under 22 points.
+        let span = incoming < 0 ? min(0.36, 144 / abs(incoming * distance)) : 1
+        let u = min(1, t / span)
+        let tangent = incoming * (1 - u)
+        return (smooth + tangent * t * (1 - u),
+                (slope + tangent * (1 - 3 * u)) * distance / duration)
     }
 
     private static let controls: (Double,Double,Double,Double) = {

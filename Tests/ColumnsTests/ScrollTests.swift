@@ -179,3 +179,43 @@ private let minimums: [UInt32: CGSize] = [
     #expect(ColumnPath.opening(target: right, area: area, neighbor: left, destination: left) == nil)
     #expect(ColumnPath.opening(target: right, area: area, neighbor: right, destination: right) == nil)
 }
+
+@Test func parkedColumnsKeepLogicalDepthOnEitherEdge() {
+    let screen = CGRect(x: 0, y: 32, width: 1920, height: 1211)
+    let center = CGRect(x: 12, y: 44, width: 1896, height: 1187)
+    for sign: CGFloat in [-1, 1] {
+        let expected = center.minX + sign * 3816
+        for lip in 1...5 {
+            var parked = center
+            parked.origin.x = sign < 0 ? CGFloat(lip) - center.width : screen.maxX - CGFloat(lip)
+            for interrupted: CGFloat? in [nil, expected] {
+                let path = ColumnPath(current: parked, target: center, area: screen,
+                                      travel: -sign * 3816, interruptedX: interrupted)
+                #expect(path.startX == expected)
+                #expect(!path.frame(0.45).intersects(screen.insetBy(dx: 12, dy: 12)))
+                #expect(path.frame(1) == center)
+            }
+        }
+        let partial = center.offsetBy(dx: sign * 1700, dy: 0)
+        let path = ColumnPath(current: partial, target: center, area: screen,
+                              travel: -sign * 3816, interruptedX: nil)
+        #expect(path.frame(0) == partial)
+    }
+}
+
+@Test func keyboardRedirectKeepsAdjacentColumnsOnOnePlayhead() throws {
+    let bounds = CGRect(x: 0, y: 0, width: 1920, height: 1200)
+    let tile = CGRect(x: 12, y: 12, width: 1896, height: 1176)
+    let left = ColumnPath(current: tile.offsetBy(dx: -1903, dy: 0), target: tile,
+                          area: bounds, travel: 1908, interruptedX: nil)
+    let right = ColumnPath(current: tile, target: tile.offsetBy(dx: 1908, dy: 0),
+                           area: bounds, travel: 1908, interruptedX: nil)
+    let a = try #require(left.redirected(at: 0.65, to: tile.offsetBy(dx: -1908, dy: 0),
+                                         in: bounds, travel: -1908))
+    let b = try #require(right.redirected(at: 0.65, to: tile, in: bounds, travel: -1908))
+    for step in -2...100 {
+        let t = Double(step) / 100
+        #expect(b.logicalX(t) - a.logicalX(t) == 1908)
+    }
+    #expect(right.redirected(at: 0.65, to: tile, in: bounds, travel: -900) == nil)
+}

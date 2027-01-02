@@ -96,3 +96,14 @@ import Testing
     #expect(!arrow.valid(on: 22, generation: 8, now: 1.2))
     #expect(!arrow.valid(on: 22, generation: 7, now: 1.6))
 }
+
+@Test func navigationUsesSpaceLocalGeometryDuringMissionControl() {
+    let area = CGRect(x: 0, y: 32, width: 1920, height: 1211)
+    let parked = CGRect(x: 1915, y: 44, width: 1896, height: 1187)
+    let translated = parked.offsetBy(dx: -1896, dy: 0)
+    #expect(Window.navigationFrame(listed: translated, local: parked, area: area) == parked)
+    let outside = parked.offsetBy(dx: 800, dy: 0)
+    #expect(Window.navigationFrame(listed: outside, local: parked, area: area) == parked)
+    #expect(Window.navigationFrame(listed: translated, local: outside, area: area) == nil)
+    #expect(Window.navigationFrame(listed: translated, local: nil, area: area) == translated)
+}

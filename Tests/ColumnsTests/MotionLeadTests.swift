@@ -101,3 +101,41 @@ import Foundation
     let start = lead.sample(timing, elapsed: 0, interval: 1.0 / 60, pending: [])
     #expect(abs(start.velocity - 1500) < 0.01)
 }
+
+@Test func nativeColumnRedirectBrakesAndSettlesWithoutOvershoot() {
+    for speed in [-12000.0, -1500, 1500, 12000] {
+        for distance in [90.0, 950, 1908] {
+            let timing = Timing(style: .native, distance: distance, velocity: speed)
+            var lead = MotionLead(distance: distance)
+            var last = 0.0
+            var returning = false
+            for tick in 0...400 {
+                let sample = lead.sample(timing, elapsed: Double(tick) / 1000, interval: 0.001, pending: [])
+                if tick == 0 { #expect(abs(sample.velocity - speed) < 0.001) }
+                let x = sample.progress * distance
+                #expect(x >= -22 && x <= distance)
+                if returning { #expect(x >= last) }
+                if x > last { returning = true }
+                if tick == 400 { #expect(x == distance && sample.velocity == 0) }
+                last = x
+            }
+        }
+    }
+}
+
+@Test func onlyNativeReversalsShortenTheMove() {
+    for style in MotionStyle.allCases {
+        for distance in [-1274.0, 1274.0] {
+            let rest = Timing(style: style, distance: distance)
+            let forward = Timing(style: style, distance: distance, velocity: distance * 3)
+            let reverse = Timing(style: style, distance: distance, velocity: -distance * 3)
+            #expect(forward.duration == rest.duration)
+            #expect(reverse.duration == rest.duration * (style == .native ? 0.88 : 1))
+            if style == .native {
+                var lead = MotionLead(distance: distance)
+                let first = lead.sample(reverse, elapsed: 0, interval: 1.0 / 60, pending: [])
+                #expect(abs(first.velocity + distance * 3) < 0.001)
+            }
+        }
+    }
+}
